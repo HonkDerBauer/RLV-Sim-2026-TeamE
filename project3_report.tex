@@ -1,0 +1,716 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[margin=0.88in,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{graphicx}
+\usepackage[section]{placeins}
+\usepackage[table]{xcolor}
+\usepackage{siunitx}
+\usepackage{listings,fancyhdr}
+\usepackage{xurl}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=black,citecolor=black,urlcolor=blue!55!black,
+  pdftitle={Powered-Descent Guidance for a Reusable Launch Vehicle: Project 3},pdfauthor={Team E}}
+\sisetup{group-separator={,},group-minimum-digits=4,group-digits=integer}
+\setlength{\emergencystretch}{2em}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.18}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\code}[1]{\texttt{#1}}
+\newcommand{\xhat}{\hat{\bm{x}}}
+\newcommand{\reportfigure}[3]{%
+  \begin{figure}[!htbp]\centering
+  \includegraphics[width=\textwidth,height=0.73\textheight,keepaspectratio]{report_assets/#1.pdf}
+  \caption{#2}\label{#3}\end{figure}\FloatBarrier}
+\makeatletter
+\newcommand{\compactcontents}{%
+  \begingroup\small
+  \renewcommand{\l@section}[2]{\addvspace{2pt}%
+    \@dottedtocline{1}{0pt}{1.5em}{\bfseries ##1}{\bfseries ##2}}%
+  \tableofcontents\endgroup}
+\makeatother
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,columns=fullflexible,
+  frame=single,rulecolor=\color{black!20},keepspaces=true,showstringspaces=false}
+\pagestyle{fancy}\fancyhf{}
+\lhead{RLV Guidance --- Project 3}\rhead{\thepage}
+\setcounter{tocdepth}{2}
+
+\begin{document}
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+\centering
+\vspace*{1.5in}
+{\LARGE\bfseries Powered-Descent Guidance\\for a Reusable Launch Vehicle\par}
+\vspace{0.2in}
+{\Large Project 3 Report\par}
+\vspace{0.5in}
+{\large Guidance, Navigation, and Control System\par
+for Reusable Launch Vehicles\par}
+\vspace{0.15in}
+{\large M2795.007800\par}
+\vfill
+{\large\textbf{Team E}\par}
+\vspace{0.15in}
+{\large Jonas \quad Jiwon Bae \quad Emillien\par}
+\vspace{0.35in}
+{\large 7 December 2026\par}
+\vfill
+\end{titlepage}
+
+\pagenumbering{roman}
+\hypersetup{pageanchor=true}
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+Closed-loop powered-descent guidance is developed for a Falcon~9-class first stage and evaluated
+in the 6-DOF simulator of Project~2. Guidance consumes only the error-state Kalman filter
+estimate; an automated test confirms that guidance and actuator commands are bit-identical when
+the true state is changed while the estimate is held fixed. Two approaches are implemented:
+analytical ZEM/ZEV feedback with time-to-go selection, gravity compensation, thrust saturation
+and a feasibility-based ignition rule, and lossless-convexification (LCvx) powered-descent
+optimization with a fixed final time as the required baseline, extended by free final time,
+tilt, glide-slope and throttle-rate constraints, drag via successive convexification (SCvx),
+replanning and a latest-feasible ignition rule. Because the throttle floor exceeds the landing
+weight, a landing gate \SI{3}{\metre} above the pad with a minimum-thrust terminal profile is
+introduced; it raises the nominal soft-landing rate of the fixed-time LCvx baseline from 1/5 to
+5/5 noise seeds. In 792 seeded runs all six configurations land softly in the nominal case.
+Ignition timing dominates propellant use: the same LCvx solver needs \SI{2382}{\kilo\gram} with
+first-feasible ignition and \SI{1288}{\kilo\gram} with latest-feasible ignition, against
+\SI{1269}{\kilo\gram} for ZEM/ZEV. ZEM/ZEV and the fixed-time LCvx baseline both tolerate
+15\,\% thrust loss; ZEM/ZEV also tolerates mass-estimate errors from $-6$ to $+3\,\%$, whereas
+fixed-time LCvx fails for any overestimate. LCvx gives the smallest miss distance
+(\SI{0.7}{\metre}). Lateral speed at touchdown, caused by the 1--2\,s attitude lag, limits every
+law under initial-condition dispersion (best soft rate 71\,\% of 24 draws). The report closes
+with the most likely failure causes on a real vehicle and a hybrid redesign.
+\clearpage
+\compactcontents
+\clearpage
+\pagenumbering{arabic}
+
+%======================================================================
+\section{Introduction}
+Project~2 produced a six-degree-of-freedom (6-DOF) Falcon~9 first-stage simulator and an
+error-state Kalman filter (ESKF) that estimates the vehicle state from synthetic IMU, GNSS and
+radar-altimeter measurements. Project~3 adds the guidance layer: from the \emph{estimated} state
+$\xhat$, guidance must command a thrust vector that drives the vehicle to the landing pad with
+zero velocity while respecting the vehicle's limits. Two families are developed, as required by
+the brief: analytical zero-effort-miss/zero-effort-velocity (ZEM/ZEV) feedback guidance, and
+optimization-based powered-descent guidance by lossless convexification (LCvx), with successive
+convexification (SCvx) as the drag-aware extension.
+
+The required baseline items (3-DOF model, ZEM/ZEV with time-to-go, terminal targeting, saturation,
+fixed-final-time optimization with thrust and terminal constraints) are all implemented. Of the
+stretch goals, the report covers tilt and glide-slope constraints, variable mass, drag, throttle
+rate, free final time, SCvx, online replanning and a Monte Carlo robustness study. All guidance
+laws run inside the Project~2 closed loop and consume only $\xhat$.
+
+\paragraph{Main findings.}
+\begin{itemize}
+\item Every law lands softly in the nominal case from the ESKF estimate.
+\item Because the throttle floor exceeds the landing weight (no hover), \emph{ignition timing}
+  dominates propellant use: the same LCvx solver uses about half the propellant when it ignites at
+  the latest feasible time instead of the first.
+\item The 1--2\,s lag of the attitude loop, which turns a thrust-direction command into an actual
+  thrust direction, limits lateral corrections; it is the main cause of non-soft landings.
+\item Because the vehicle cannot hover, the end of the descent needs its own design: a landing gate
+  with a minimum-thrust terminal profile makes every law land softly in all nominal runs.
+\item ZEM/ZEV, re-evaluated every \SI{20}{\milli\second}, is the most robust law to thrust and
+  mass errors. LCvx gives the most accurate nominal touchdown; flown as a committed plan it is
+  sensitive to mass-estimate errors.
+\end{itemize}
+
+%======================================================================
+\section{Guidance problem formulation}\label{sec:formulation}
+
+\subsection{Translational model used by guidance}
+Guidance plans on a point mass in the north-east-down (NED) frame of the landing pad (origin at
+the pad, $D$ positive down):
+\begin{equation}
+\dot{\bm r}=\bm v,\qquad
+\dot{\bm v}=\bm g+\frac{\bm T}{m}\;\Big(-\frac{\bm D(\bm v,h)}{m}\Big),\qquad
+\dot m=-\frac{\lVert\bm T\rVert+p_\text{amb}(h)A_e}{I_\text{sp}g_0}.
+\label{eq:model}
+\end{equation}
+\begin{itemize}
+\item $\bm g$ is the nominal planning gravity, the surface value of the plant's gravity model; on
+  the rotating-Earth option the centrifugal term $-\bm\omega\times(\bm\omega\times\bm r_\text{pad})$
+  is added. The plant integrates inverse-square gravity; over a \SI{300}{\metre} descent the planning
+  error is $\Delta g/g\approx 2h/R_E\approx10^{-4}$, so gravity mismatch was not studied further.
+\item Net thrust is $T_\text{vac}\,\delta-p_\text{amb}(h)A_e$ with one Merlin-class engine,
+  $T_\text{vac}=\SI{981}{\kilo\newton}$, throttle $\delta\in[0.4,1]$ and $A_e=\SI{0.9}{\metre\squared}$.
+  At sea level this gives $T_\text{max}\approx\SI{890}{\kilo\newton}$ and
+  $T_\text{min}\approx\SI{301}{\kilo\newton}$. For the \SI{29.5}{\tonne} landing mass
+  $T_\text{min}/m\approx\SI{10.2}{\metre\per\second\squared}>g$: \textbf{the vehicle cannot hover},
+  so once lit the engine must burn continuously to touchdown.
+\item Drag (in parentheses) is ignored by ZEM/ZEV and LCvx and treated as a disturbance; LCvx can
+  add a frozen drag template, and SCvx models Mach-dependent drag in its nonlinear dynamics.
+\item Attitude is not part of the guidance model. The commanded thrust direction is realized by
+  the attitude loop (PD, $\omega_n\approx\SI{1.4}{\radian\per\second}$, $\zeta=0.7$), which follows
+  the command with roughly 1--2\,s lag. This assumption is examined throughout the results.
+\end{itemize}
+
+\subsection{Terminal condition and constraints}
+\begin{table}[!htbp]\centering\small
+\caption{Terminal condition and constraint set.}\label{tab:constraints}
+\begin{tabularx}{\textwidth}{lYY}\toprule
+Item & Value & Enforced by \\\midrule
+Target state & $\bm r_f=\bm 0$, $\bm v_f=\bm 0$ (pad) & ZEM/ZEV target; LCvx hard equality \\
+Soft touchdown (success) & sink $\le\SI{2}{\metre\per\second}$, lateral $\le\SI{1}{\metre\per\second}$, tilt $\le\SI{5}{\degree}$, rate $\le\SI{0.1}{\radian\per\second}$, miss $\le\SI{10}{\metre}$, propellant $>0$ & simulator classification \\
+Crash boundary & sink \SI{6}{\metre\per\second}, lateral \SI{4}{\metre\per\second}, tilt \SI{15}{\degree}, rate \SI{0.35}{\radian\per\second} & simulator classification \\
+Thrust magnitude & $T_\text{min}\le\lVert\bm T\rVert\le T_\text{max}$ (back-pressure corrected) & ZEM/ZEV saturation; LCvx lossless relaxation \\
+Thrust pointing (tilt) & $\le\SI{15}{\degree}$ from vertical & ZEM/ZEV saturation; LCvx linear cone \\
+Glide slope & elevation from the pad $\ge\SI{20}{\degree}$ & LCvx/SCvx second-order cone \\
+Throttle rate & $|\dot T|\le\SI{981}{\kilo\newton\per\second}$ & LCvx/SCvx linear constraint \\
+Upright final node & horizontal thrust $=0$ at the last node & LCvx/SCvx \\
+Propellant & $m\ge m_\text{dry}$ & LCvx $z_N\ge\ln m_\text{dry}$ \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Reference scenario}
+The comparison uses the \code{pdg} terminal-descent scenario (flat, non-rotating Earth; ISA-1976
+atmosphere; inverse-square gravity): \SI{300}{\metre} above the pad, descending at
+\SI{25}{\metre\per\second}, upright, engine armed but off, mass \SI{29500}{\kilo\gram}
+(about \SI{3700}{\kilo\gram} usable propellant). Navigation runs at \SI{100}{\hertz}, control at
+\SI{50}{\hertz}, guidance at \SI{1}{\hertz} with a \SI{50}{\hertz} tracking update, logging at
+\SI{10}{\hertz}. Actuators are \emph{ideal} for the comparison because all guidance laws assume
+thrust tracking; realistic actuators are a mismatch case. Navigation is the Project~2 ESKF on
+synthetic IMU (\SI{100}{\hertz}), GNSS (\SI{10}{\hertz}) and radar altimeter (\SI{20}{\hertz}).
+The same ZEM/ZEV law also lands the booster in the end-to-end liftoff-to-droneship mission
+(\code{scenario=launch\_to\_landing}, truth navigation), documented separately in
+\path{docs/reference/launch_to_landing.md}.
+
+\subsection{Landing gate and terminal descent}\label{sec:gate}
+Because the vehicle cannot hover, a law that aims for zero velocity exactly at the ground must
+end on a braking arc. In the first campaign this arc was flown at about
+\SI{15}{\metre\per\second\squared}, so an altitude-estimate error $\delta h$ of only
+\SI{0.1}{\metre} changed the touchdown speed by up to \SI{2}{\metre\per\second}. A plan whose
+clock ran out with the vehicle still \SI{1}{\metre} above the pad cut the engine and the vehicle
+dropped. Both main laws therefore aim at a \emph{landing gate} $h_g=\SI{3}{\metre}$ above the pad
+with sink speed $v_g$, and a short feedback law flies the last metres. It tracks the
+minimum-thrust velocity profile
+\begin{equation}
+v_\text{ref}(\hat h)=\sqrt{v_\text{td}^2+2a_\text{min}\hat h},\qquad
+a_\text{min}=\frac{T_\text{min}(\hat h)}{\hat m}-g,\qquad v_\text{td}=\SI{1}{\metre\per\second},
+\end{equation}
+with $a_{T,D}=-g+k_v(v_\text{ref}-\hat v_D)$, $k_v=\SI{6}{\per\second}$, and nulls the horizontal
+velocity within an \SI{8}{\degree} cone. Near the ground the deceleration is only
+$a_\text{min}\approx\SI{1}{\metre\per\second\squared}$, so the touchdown speed changes by roughly
+$a_\text{min}\,\delta h/v_\text{td}$, an order of magnitude less than before. The gate speed
+$v_g=\sqrt{v_\text{td}^2+2a_\text{min,max}h_g}\approx\SI{3.5}{\metre\per\second}$ is sized with the
+largest $a_\text{min}$ (dry mass), so the vehicle always reaches the gate at least as fast as the
+profile and the loop only ever brakes harder than $T_\text{min}$. If the vehicle is nevertheless
+almost stopped above the ground, the engine is cut rather than allowed to climb. ZEM/ZEV uses
+$\bm r_f=(0,0,-h_g)$, $\bm v_f=(0,0,v_g)$; LCvx uses the same target with the terminal sink window
+$0\le v_{N,D}\le v_g$. Minimum fuel drives $v_{N,D}$ to the upper bound, because arriving slower
+costs braking propellant.
+
+%======================================================================
+\section{GNC architecture and the truth boundary}\label{sec:architecture}
+\begin{figure}[!htbp]\centering\small
+\begin{tabular}{c}
+\fbox{\parbox{0.9\textwidth}{\centering
+\textbf{Truth side:} native 6-DOF plant (RK4, \SI{1}{\milli\second}) with faults, wind, density dispersion
+$\;\longrightarrow\;$ sensor synthesis (IMU/GNSS/radar: noise, bias, dropouts, outages, outliers)}}\\[2pt]
+$\big\downarrow$ measurements only\\[2pt]
+\fbox{\parbox{0.9\textwidth}{\centering
+\textbf{Estimate side:} ESKF (15 error states) $\;\longrightarrow\;\xhat=(\hat{\bm r},\hat{\bm v},\hat{\bm q},\hat{\bm\omega},\hat m)$
+$\;\longrightarrow\;$ guidance (\SI{1}{\hertz} solve, \SI{50}{\hertz} track) $\;\longrightarrow\;$ thrust vector
+$\;\longrightarrow\;$ attitude PD + allocation (throttle, gimbal, fins, RCS)}}\\[2pt]
+$\big\downarrow$ actuator commands (ideal or lagged actuators)\\[2pt]
+back to the plant; truth is also used for scoring only
+\end{tabular}
+\caption{Closed-loop architecture. Guidance, control and allocation receive only $\xhat$ and
+nominal constants.}\label{fig:architecture}
+\end{figure}
+
+The rules and how they are enforced:
+\begin{enumerate}
+\item The loop hands guidance, control and allocation only $\xhat$. The truth state goes to sensor
+  synthesis and logging.
+\item Module factories receive nominal constants built once from the configured vehicle. The
+  truth-only inputs (engine thrust scale, engine-out, gimbal bias, fin lock, wind) are never read on
+  the GNC side. An audit found one leak, now removed: the allocation's atmosphere schedule copied
+  the truth density dispersion; it now uses nominal density.
+\item The ESKF does not estimate mass. $\hat m$ stands for an onboard propellant-gauging estimate
+  and equals truth plus a configurable bias (\code{mass\_estimate\_bias\_kg}, zero nominally). This
+  assumption is tested as a mismatch case (Section~\ref{sec:robustness}).
+\item An automated test (\path{tests/gnc/test_truth_isolation.py}) runs the closed loop twice
+  with very different true initial states (\SI{100}{\metre} vs.\ \SI{320}{\metre}, different
+  velocity and mass) while a frozen navigation module reports the same $\xhat$. All guidance
+  thrust commands and all actuator commands are bit-identical for ZEM/ZEV, LCvx and SCvx.
+\end{enumerate}
+
+%======================================================================
+\section{ZEM/ZEV guidance}\label{sec:zemzev}
+
+\subsection{Derivation}
+Following~\cite{ebrahimi2008,guo2013}, consider the unconstrained energy-optimal problem with fixed time-to-go $t_\text{go}$:
+\begin{equation}
+\min_{\bm a}\;J=\tfrac12\int_0^{t_\text{go}}\lVert\bm a(\tau)\rVert^2\,d\tau
+\quad\text{s.t.}\quad \dot{\bm r}=\bm v,\;\dot{\bm v}=\bm g+\bm a,\;
+\bm r(t_\text{go})=\bm r_f,\;\bm v(t_\text{go})=\bm v_f .
+\end{equation}
+With $H=\tfrac12\lVert\bm a\rVert^2+\bm\lambda_r^\top\bm v+\bm\lambda_v^\top(\bm g+\bm a)$, the
+costate equations $\dot{\bm\lambda}_r=\bm0$, $\dot{\bm\lambda}_v=-\bm\lambda_r$ and the optimality
+condition $\bm a=-\bm\lambda_v$ show that the optimal acceleration is linear in time,
+$\bm a(\tau)=\bm c_1+\bm c_2\tau$. Define the zero-effort miss and velocity (the terminal errors if
+thrust were switched off now):
+\begin{equation}
+\mathrm{ZEM}=\bm r_f-\big(\bm r+\bm v\,t_\text{go}+\tfrac12\bm g\,t_\text{go}^2\big),\qquad
+\mathrm{ZEV}=\bm v_f-\big(\bm v+\bm g\,t_\text{go}\big).
+\end{equation}
+The terminal conditions require $\int_0^{t}\bm a\,d\tau=\mathrm{ZEV}$ and
+$\int_0^{t}(t-\tau)\bm a\,d\tau=\mathrm{ZEM}$ with $t=t_\text{go}$. Solving the two linear
+equations for $\bm c_1$, the acceleration to apply now, gives the feedback law
+\begin{equation}
+\boxed{\;\bm a_\text{cmd}=\frac{6\,\mathrm{ZEM}}{t_\text{go}^2}-\frac{2\,\mathrm{ZEV}}{t_\text{go}},
+\qquad \bm T_\text{cmd}=\hat m\,\bm a_\text{cmd}\;}
+\label{eq:zemzev}
+\end{equation}
+Gravity compensation is contained in ZEM and ZEV. The minimum cost of this profile is
+\begin{equation}
+J(t)=\frac{2\lVert\mathrm{ZEV}\rVert^2}{t}-\frac{6\,\mathrm{ZEV}^\top\mathrm{ZEM}}{t^2}+\frac{6\lVert\mathrm{ZEM}\rVert^2}{t^3}.
+\end{equation}
+Re-evaluating \eqref{eq:zemzev} from the current $\xhat$ at every control tick turns the open-loop
+optimum into feedback. Unit tests verify closed-loop convergence of the double integrator, that the
+linear profile integrates exactly to ZEM and ZEV, and the cost expression.
+
+\subsection{Time-to-go}
+\begin{itemize}
+\item \textbf{Committed final time} (main variant): $t_f$ is fixed at ignition by the ignition
+  search, and $t_\text{go}=t_f-t$.
+\item \textbf{Energy-optimal} $t_\text{go}$: minimize $\Gamma t+J(t)$ with
+  $\Gamma=\SI{20}{\metre\squared\per\second\tothe{4}}$. With $P(t)=t^3J(t)$, the stationarity
+  condition is the quartic $tP'(t)-3P(t)=0$, solved in closed form every tick. Re-solving lets the
+  feedback absorb drag; it is required in the end-to-end mission, where drag is comparable to thrust.
+\end{itemize}
+
+\subsection{Constraint handling around the analytic law}
+\begin{itemize}
+\item \textbf{Ignition (no hover).} Coast until the latest time at which the linear open-loop profile
+  still fits $[1.1\,T_\text{min},\,0.85\,T_\text{max}]$ and the tilt cone, checked exactly on each
+  segment, with a \SI{0.5}{\second} look-ahead.
+\item \textbf{Ignition planning cone.} The feasibility check uses a \SI{5}{\degree} cone instead of
+  \SI{15}{\degree}. Without a lateral divert nothing changes; with one, the burn starts earlier and
+  lasts longer, so the attitude loop has time to follow (Section~\ref{sec:dev}).
+\item \textbf{Saturation with vertical priority.} Keep the upward component (capped at
+  $T_\text{max}$), clip the horizontal part to the tilt cone and the remaining magnitude, and scale
+  up to $T_\text{min}$ if needed. A lateral divert never takes thrust away from braking.
+\item \textbf{Lateral bandwidth.} The lateral gains use $\max(t_\text{go},\SI{8}{\second})$, and the
+  last \SI{2.5}{\second} only null horizontal velocity, because lateral acceleration is produced by
+  tilting the body through the attitude loop.
+\item \textbf{Terminal singularity.} Below $t_\text{go}=\SI{0.5}{\second}$ the latched open-loop
+  vertical profile is flown, avoiding the $1/t_\text{go}^2$ gain.
+\end{itemize}
+
+%======================================================================
+\section{Optimization-based guidance}\label{sec:convex}
+
+\subsection{LCvx formulation}
+Following A\c{c}\i{}kme\c{s}e and Ploen~\cite{acikmese2007} and Blackmore et al.~\cite{blackmore2010},
+define $\bm u=\bm T/m$, a slack $\sigma\ge\lVert\bm u\rVert$ and $z=\ln m$. With a reference
+log-mass profile $z_{0,k}$ (full-throttle burn), the non-convex thrust annulus becomes
+\begin{gather}
+\lVert\bm u_k\rVert\le\sigma_k,\qquad
+\mu_{1,k}\big[1-(z_k-z_{0,k})+\tfrac12(z_k-z_{0,k})^2\big]\le\sigma_k\le\mu_{2,k}\big[1-(z_k-z_{0,k})\big],\\
+\mu_{1,k}=T_\text{min}e^{-z_{0,k}},\qquad \mu_{2,k}=T_\text{max}e^{-z_{0,k}},\qquad
+z_{k+1}=z_k-\alpha\,\Delta t\,\sigma_k-\Delta t\,\dot m_{\text{bp},k},
+\end{gather}
+with $\alpha=1/(I_\text{sp}g_0)$ and a linearized back-pressure mass flow. The dynamics are
+discretized exactly for zero-order-hold acceleration on $N=20$ nodes, $\Delta t=t_f/N$:
+\begin{equation}
+\bm v_{k+1}=\bm v_k+\Delta t\,(\bm g+\bm u_k-d_k\bm v_k),\qquad
+\bm r_{k+1}=\bm r_k+\Delta t\,\bm v_k+\tfrac12\Delta t^2(\bm g+\bm u_k-d_k\bm v_k),
+\end{equation}
+where $d_k$ is an optional frozen drag coefficient (zero in vacuum mode). The remaining constraints are
+\begin{gather}
+\bm r_0=\hat{\bm r},\;\bm v_0=\hat{\bm v},\;z_0=\ln\hat m,\qquad
+\bm r_N=\bm r_f,\;\bm v_N=\bm 0,\;z_N\ge\ln m_\text{dry},\\
+-u_{D,k}\ge\cos\theta_\text{max}\,\sigma_k,\qquad
+-(\bm r_k-\bm r_f)_D\ge\tan\gamma_\text{gs}\,\lVert(\bm r_k-\bm r_f)_{NE}\rVert,\\
+|\sigma_{k+1}-\sigma_k|\le\dot T_\text{max}\Delta t\,e^{-z_{0,k}}\big(1-(z_k-z_{0,k})\big),\qquad
+\bm u_{NE,N-1}=\bm 0,
+\end{gather}
+and the cost is minimum fuel, $\min\sum_k\sigma_k\Delta t$. The problem is a second-order cone
+program (SOCP), solved with Clarabel (QOCO also supported).
+
+\paragraph{Losslessness.} Pontryagin's principle shows that the optimal relaxed solution has
+$\lVert\bm u\rVert=\sigma$ almost everywhere: the thrust magnitude is bang-bang between its bounds,
+so the relaxation is tight~\cite{acikmese2007,acikmese2013}. The implementation does not rely on the theorem
+alone: every solution is checked for the relaxation gap $\max_k|\lVert\bm u_k\rVert-\sigma_k|$,
+the thrust bounds and the terminal error, and violators are rejected.
+
+\subsection{Required baseline: fixed final time}
+With \code{convex\_touchdown\_time\_s}$\,=\SI{18}{\second}$ (the free-time optimum on \code{pdg} is
+$\approx\SI{17.4}{\second}$), the first feasible guidance tick ignites and commits the plan. A PD
+tracker with plan feed-forward flies it, with
+$K_r=\operatorname{diag}(0.1,0.1,1)\,\si{\per\second\squared}$ and
+$K_v=\operatorname{diag}(0.6,0.6,4)\,\si{\per\second}$; the low lateral gains keep the tracking
+inside the attitude bandwidth (the default gains $1$ and $4$ crash at \SI{9.4}{\metre\per\second}
+with ESKF navigation).
+
+\subsection{Advanced variants}
+\begin{itemize}
+\item \textbf{Free final time:} golden-section line search over $t_f$ (8 iterations) minimizing
+  fuel, with a coarse-grid fallback if the search misses a narrow feasible window.
+\item \textbf{Ignition timing (added in this project).} The original rule ignites at the
+  \emph{first} tick at which a continuous burn is feasible. Because $T_\text{min}/m>g$, an early
+  ignition forces a long burn near the throttle floor. The latest-feasible rule keeps coasting while
+  a plan with $(1-\text{margin})\,T_\text{max}$ still exists from the predicted coast state
+  \SI{1.5}{\second} later, optionally checked inside a tighter tilt cone (\SI{3}{\degree}). The
+  committed plan keeps the same thrust margin (25\,\%).
+\item \textbf{Drag:} LCvx can add a frozen-coefficient drag template~\cite{simplicio2019} with
+  continuation from zero to full drag. SCvx~\cite{mao2016} linearizes the nonlinear drag dynamics
+  (native RK4 discretization) around the LCvx solution and iterates convex subproblems with a trust
+  region (radius 80), virtual-control penalty $10^4$ and tolerance $10^{-2}$ (at most 12 iterations).
+\item \textbf{Online replanning:} fixed-time re-solve at \SI{1}{\hertz} from $\xhat$ over the
+  remaining time, free-time re-anchoring if the window is lost, and a terminal freeze below
+  \SI{2}{\second}. It was evaluated and is off in the presets (Section~\ref{sec:dev}).
+\item \textbf{Solver health:} each solve logs status, iterations, solve and wall time,
+  post-check failures and grid fallbacks. Before ignition an infeasible solve means ``keep
+  coasting''; after ignition the cached plan is flown and the solve retried at the next tick.
+\end{itemize}
+
+%======================================================================
+\section{Implementation and reproducibility}\label{sec:implementation}
+\begin{table}[!htbp]\centering\small
+\caption{Implementation map.}\label{tab:files}
+\begin{tabularx}{\textwidth}{lY}\toprule
+Component & File \\\midrule
+ZEM/ZEV law, $t_\text{go}$, ignition, saturation, telemetry & \path{src/gnc/guidance/zemzev.py} \\
+LCvx SOCP (direct Clarabel/QOCO builders) & \path{src/gnc/guidance/convex/lcvx.py}, \path{clarabel_direct.py}, \path{qoco_direct.py} \\
+Convex guidance wrapper (ignition, tracking, replanning) & \path{src/gnc/guidance/convex/guidance.py} \\
+SCvx & \path{src/gnc/guidance/convex/scvx.py}, \path{src/native/scvx.cpp} \\
+Nominal constants, phase scheduler, stack assembly & \path{src/gnc/build.py} \\
+Project~3 presets (one line per law) & \path{configs/experiment/project3_*.yaml} \\
+Robustness campaign & \path{scripts/run_guidance_campaign.py} \\
+Figures, tables, metrics & \path{report_assets/generate_guidance.py} \\
+Tests & \path{tests/gnc/test_zemzev.py}, \path{test_convex_*.py}, \path{test_truth_isolation.py} \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{lstlisting}
+# one run per law (results/run_single/<date>/<time>/: kpi.json, trajectory.csv, plots, replay)
+python scripts/run_single.py +experiment=project3_zemzev
+python scripts/run_single.py +experiment=project3_lcvx_fixed      # required baseline
+python scripts/run_single.py +experiment=project3_lcvx            # free t_f, late ignition
+python scripts/run_single.py +experiment=project3_scvx
+# any case can be layered on top, e.g.
+python scripts/run_single.py +experiment=project3_zemzev fault=engine_underperform
+# full campaign and every figure/table in this report
+python scripts/run_guidance_campaign.py --out results/guidance_campaign/latest
+python scripts/run_guidance_campaign.py --no-gate --laws zemzev lcvx_fixed lcvx_first lcvx_free scvx --out results/guidance_campaign/no_gate
+python report_assets/generate_guidance.py
+\end{lstlisting}
+
+%======================================================================
+\section{Verification campaign}\label{sec:campaign}
+\code{scripts/run\_guidance\_campaign.py} runs six guidance configurations over 22 cases with fixed
+seeds: 792 closed-loop 6-DOF runs, about 13 minutes on 7 worker processes. Every run uses ESKF
+navigation. Seeds 0--4 are used for every deterministic case (the seed changes the sensor noise
+and dropouts), seeds 0--23 for the initial-condition Monte Carlo and 0--7 for wind.
+
+\begin{table}[!htbp]\centering\small
+\caption{Guidance configurations (presets in \path{configs/experiment/}).}\label{tab:laws}
+\begin{tabularx}{\textwidth}{lYY}\toprule
+Configuration & Ignition & Landing \\\midrule
+ZEM/ZEV, committed $t_f$ & latest feasible, \SI{5}{\degree} planning cone & gate \SI{3}{\metre} \\
+ZEM/ZEV, optimal $t_\text{go}$ & same & no gate (incompatible, Section~\ref{sec:gatecmp}) \\
+LCvx, fixed $t_f=\SI{18}{\second}$ (\textbf{required baseline}) & first feasible tick & gate \SI{3}{\metre} \\
+LCvx, free $t_f$, early ignition & first feasible tick & gate \SI{3}{\metre} \\
+LCvx, free $t_f$, late ignition & deferred \SI{1.5}{\second}, 25\,\% headroom, \SI{3}{\degree} check cone & gate \SI{3}{\metre} \\
+SCvx, late ignition & same as above & gate \SI{3}{\metre} \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Test cases.}\label{tab:cases}
+\begin{tabularx}{\textwidth}{lY}\toprule
+Group & Cases \\\midrule
+Nominal & as Section~\ref{sec:formulation}, 5 noise seeds \\
+Initial conditions & Monte Carlo, 24 draws, $1\sigma$ = 10/10/\SI{15}{\metre} position, 1/1/\SI{2}{\metre\per\second} velocity (N/E/D) \\
+Navigation & GNSS outage from \SI{8}{\second} to the end; GNSS outlier at \SI{12}{\second} (\SI{100}{\metre}, \SI{10}{\metre\per\second}) without and with an innovation (NIS) gate; IMU biases $\times5$; ESKF prior offset (15/$-$10/\SI{5}{\metre}, 1/0/$-$\SI{1}{\metre\per\second}) \\
+Model mismatch & engine thrust $-15\,\%$; mass estimate $\pm3\,\%$; air density $+30\,\%$; realistic actuators (throttle and gimbal lag, rate limits) \\
+Sensitivity & thrust loss 5, 10, 20, 25\,\%; mass-estimate error $\pm1$, $\pm6\,\%$ \\
+Environment and timing & Dryden turbulence with a mean wind (8 draws); GNC transport delay of 2 control ticks (\SI{40}{\milli\second}) \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Scope of the dispersion envelope.} The \code{pdg} default dispersion (\SI{50}{\metre},
+\SI{5}{\metre\per\second}) asks for lateral diverts beyond the vehicle's authority: from
+\SI{300}{\metre}, one engine and a \SI{15}{\degree} tilt limit give about
+\SI{3}{\metre\per\second\squared} of lateral acceleration. The comparison therefore uses the smaller
+envelope above. \paragraph{Timing caveat.} The late-ignition laws touch down at about
+\SI{9}{\second}. The GNSS outage (from \SI{8}{\second}) and the outlier (at \SI{12}{\second}) hardly
+affect them; these cases test the long-burn laws. With five seeds per case, one failure is 20\,\%.
+
+%======================================================================
+\section{Results}\label{sec:results}
+
+\subsection{Nominal case}
+\begin{table}[!htbp]\centering\small
+\caption{Nominal case, ESKF navigation, five noise seeds (means unless stated).}\label{tab:nominal}
+\resizebox{\textwidth}{!}{\input{report_assets/guidance_nominal_table.tex}}
+\end{table}
+All six configurations land softly in all five seeds (Table~\ref{tab:nominal}). LCvx with fixed
+or early ignition has the smallest miss distance (\SI{0.7}{\metre}), as expected from its hard
+terminal constraints. The trajectories (Fig.~\ref{fig:traj}) separate into two groups: the
+early-ignition LCvx laws light the engine at $t=0$ and descend slowly for about \SI{19}{\second};
+the latest-ignition laws coast for about \SI{3}{\second} and brake hard for about \SI{6}{\second}.
+Thrust stays within $[T_\text{min},T_\text{max}]$, the tilt below \SI{2.1}{\degree} and the
+glide-slope elevation above \SI{38}{\degree} (Fig.~\ref{fig:thrust}). ZEM and ZEV converge to zero
+at the gate (Fig.~\ref{fig:zemzev}). The navigation position error seen by guidance is below
+\SI{2.9}{\metre} in the filter's first second and below \SI{0.82}{\metre} afterwards; the velocity
+error stays below \SI{0.26}{\metre\per\second} (Fig.~\ref{fig:nav}).
+
+\reportfigure{guidance_trajectory}{Nominal trajectories (seed 0): 3D path, ground track, altitude,
+sink rate and horizontal speed.}{fig:traj}
+\reportfigure{guidance_thrust}{Thrust magnitude with the sea-level bounds, body tilt with the
+\SI{15}{\degree} limit, and the elevation of the vehicle seen from the pad (LCvx enforces
+$\ge\SI{20}{\degree}$). The flat segments at $T_\text{min}$ after about \SI{8}{\second} (late
+ignition) and \SI{18}{\second} (LCvx) are the post-gate terminal descent.}{fig:thrust}
+\reportfigure{guidance_zemzev}{ZEM and ZEV, time-to-go, and commanded acceleration before and after
+saturation (seed 0). The committed-$t_f$ law reaches ZEM = ZEV = 0 at the gate; with optimal
+$t_\text{go}$ the time-to-go stops decreasing near the ground.}{fig:zemzev}
+\reportfigure{guidance_navigation}{Navigation error at the guidance input (nominal, seed 0).}{fig:nav}
+
+\paragraph{Ignition timing dominates propellant.} Because $T_\text{min}/m>g$, lighting the engine
+at $t=0$ forces a long burn close to the throttle floor. The same LCvx solver uses
+\SI{2382}{\kilo\gram} with first-feasible ignition and \SI{1288}{\kilo\gram} with latest-feasible
+ignition ($-46\,\%$); ZEM/ZEV with latest-feasible ignition uses \SI{1269}{\kilo\gram}. With
+matched ignition policies the optimizer is at least as efficient as the analytic law; during
+development, LCvx with latest ignition and only 15\,\% headroom used \SI{1072}{\kilo\gram} versus
+\SI{1142}{\kilo\gram} for ZEM/ZEV (both without the gate). The headroom, check cone and gate in the
+presets cost about \SI{200}{\kilo\gram} in exchange for robustness.
+
+\subsection{Robustness}\label{sec:robustness}
+\reportfigure{guidance_robustness}{Soft-landing rate per configuration and case (sink
+$\le\SI{2}{\metre\per\second}$, lateral $\le\SI{1}{\metre\per\second}$, tilt $\le\SI{5}{\degree}$,
+miss $\le\SI{10}{\metre}$). $n$ is the number of runs per cell.}{fig:robust}
+\begin{table}[!htbp]\centering\scriptsize
+\caption{Soft-landing rate / miss distance [m] / touchdown speed [m/s]; the KPIs are p95 for
+multi-seed cases.}\label{tab:robust}
+\resizebox{\textwidth}{!}{\input{report_assets/guidance_robustness_table.tex}}
+\end{table}
+
+Key observations (Fig.~\ref{fig:robust}, Table~\ref{tab:robust}):
+\begin{itemize}
+\item \textbf{Navigation errors} are well tolerated. GNSS outage, IMU bias $\times5$ and a prior
+  offset cause no failures. An ungated GNSS outlier breaks the long-burn LCvx laws (fixed $t_f$
+  0/5, early ignition 2/5); with the NIS gate all laws land 5/5.
+\item \textbf{Initial-condition dispersion} is the hardest case. Most non-soft dispersion landings
+  are caused by horizontal speed above \SI{1}{\metre\per\second} at touchdown (the rest by tilt
+  above \SI{5}{\degree}, plus one crash in 144 runs); miss
+  distances stay small (worst \SI{4.5}{\metre} for ZEM/ZEV, \SI{1.9}{\metre} for LCvx fixed $t_f$).
+  The long-burn laws do best (ZEM/ZEV 71\,\%, LCvx early ignition 71\,\%, LCvx fixed 62\,\%). The
+  late-ignition convex laws reach only 12\,\% and 0\,\%: their short, committed burns leave no
+  time to remove lateral errors through the attitude loop (Section~\ref{sec:dev}).
+\item \textbf{Wind} (Dryden, 8 draws) is handled by all laws except the late-ignition convex laws
+  (6/8 and 5/8). A \SI{40}{\milli\second} transport delay causes no failures.
+\item \textbf{Model mismatch} separates the laws most clearly; see the sensitivity study below.
+  With realistic actuators only the late-ignition convex laws land softly (5/5); ZEM/ZEV and the
+  long-burn LCvx laws land hard or miss.
+\end{itemize}
+\reportfigure{guidance_dispersion}{Initial-condition Monte Carlo: touchdown miss distance versus
+touchdown speed, and propellant used.}{fig:disp}
+
+\subsection{Sensitivity to thrust and mass errors}
+\reportfigure{guidance_sensitivity}{Soft-landing rate and mean touchdown speed versus engine thrust
+loss (truth plant only; guidance plans with nominal thrust) and versus the error of the mass
+estimate $\hat m$. Five seeds per point.}{fig:sens}
+Figure~\ref{fig:sens} shows how far each law can be pushed:
+\begin{itemize}
+\item \textbf{Thrust loss.} ZEM/ZEV with committed $t_f$ and LCvx with fixed $t_f$ stay soft up to
+  15\,\% thrust loss; the late-ignition laws up to 10\,\%; ZEM/ZEV with optimal $t_\text{go}$ already
+  degrades at 5\,\%. At 20\,\% only ZEM/ZEV still lands softly, once in five, and at 25\,\% no law does: the
+  ignition margins (15--25\,\%) are used up.
+\item \textbf{Mass-estimate error.} ZEM/ZEV (committed $t_f$) and the late-ignition convex laws
+  tolerate $-6\,\%$ to $+3\,\%$. The early-ignition LCvx laws fail for any \emph{over}estimate
+  (already at $+1\,\%$; cause not isolated). With the mass underestimated by 6\,\%, fixed-$t_f$
+  LCvx finds no feasible plan for the fixed terminal time, never ignites and hits the ground at
+  \SI{77}{\metre\per\second}. This is the clearest example of solver infeasibility without a
+  fallback.
+\end{itemize}
+
+\subsection{Development findings}\label{sec:dev}
+The presets are the result of the following measured design steps (dispersion results on seeds
+0--11 unless stated).
+\begin{table}[!htbp]\centering\small
+\caption{Design steps and their measured effect.}\label{tab:dev}
+\begin{tabularx}{\textwidth}{YY}\toprule
+Change & Effect \\\midrule
+ZEM/ZEV \SI{5}{\degree} ignition planning cone & dispersion soft 3/12 $\to$ 11/12 (\SI{3}{\degree}: 12/12, +14\,\% propellant); nominal unchanged \\
+LCvx late ignition, headroom only in the deferral check & 0/12; the plan ends on a full-thrust arc, where vertical-priority saturation leaves no lateral authority \\
++ committed plan keeps the headroom (15/25/35\,\%) & 0/12, 0/12, 2/12 \\
++ \SI{3}{\degree} deferral-check cone, 25\,\% headroom (preset) & 3/12 \\
+LCvx late ignition with \emph{truth} navigation & still 0/12: the failure is plan trackability, not navigation \\
+\code{convex\_replan: true} (1\,Hz re-solve) & LCvx fixed $t_f$ 79\,\% $\to$ 4/12; early ignition 8/12 $\to$ 2/12; late 0/12 $\to$ 0/12; not isolated, kept off \\
+Landing gate \SI{3}{\metre} (Section~\ref{sec:gate}) & see Table~\ref{tab:gatecmp} \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Effect of the landing gate}\label{sec:gatecmp}
+The gate (Section~\ref{sec:gate}) was introduced after a first 5-seed campaign showed that the
+nominal case was not reliably soft. Table~\ref{tab:gatecmp} compares the same seeds with and
+without the gate (\code{run\_guidance\_campaign.py --no-gate}).
+\begin{table}[!htbp]\centering\scriptsize
+\caption{Soft landings without $\to$ with the \SI{3}{\metre} landing gate (same seeds).}\label{tab:gatecmp}
+\resizebox{\textwidth}{!}{\input{report_assets/guidance_gate_table.tex}}
+\end{table}
+\begin{itemize}
+\item \textbf{Gains.} The nominal case becomes 5/5 for every law; for the required fixed-$t_f$
+  LCvx baseline it rises from 1/5, where the engine was cut about \SI{1}{\metre} above the pad when
+  the plan clock expired. Thrust loss, mass-estimate errors and wind improve for almost all laws;
+  the late-ignition convex laws now also survive realistic actuators.
+\item \textbf{Costs.} About \SI{140}{\kilo\gram} more propellant, and a lower dispersion soft rate
+  for ZEM/ZEV (23/24 $\to$ 17/24), fixed-$t_f$ LCvx (19/24 $\to$ 15/24) and SCvx. ZEM/ZEV also
+  loses realistic actuators (3/5 $\to$ 0/5). The extra failures are lateral-speed failures; the
+  gate shortens the time in which the main law removes horizontal velocity.
+\item \textbf{Not compatible:} ZEM/ZEV with optimal $t_\text{go}$. With a non-zero target
+  velocity the re-optimized time-to-go keeps growing and the vehicle uses all its propellant,
+  so that configuration is flown without the gate.
+\end{itemize}
+On balance the gate is kept: a guidance design must first land reliably in the nominal case, and
+the lateral weakness it exposes is the same attitude-bandwidth limitation that appears throughout
+this study (Section~\ref{sec:final}).
+
+%======================================================================
+\section{Computation time}\label{sec:compute}
+\reportfigure{guidance_compute}{Wall time on the Python host (one core per run): ZEM/ZEV per
+\SI{50}{\hertz} call; convex laws per conic solve, several of which make up one \SI{1}{\hertz}
+guidance tick.}{fig:compute}
+\begin{table}[!htbp]\centering\small
+\caption{Computation time (nominal and dispersion runs).}\label{tab:compute}
+\begin{tabular}{llrrr}\toprule
+Law & Unit & Median & p95 & Max \\\midrule
+ZEM/ZEV, committed $t_f$ & per \SI{50}{\hertz} call & \SI{0.24}{\milli\second} & \SI{1.5}{\milli\second} & \SI{39}{\milli\second} \\
+ZEM/ZEV, optimal $t_\text{go}$ (quartic each call) & per \SI{50}{\hertz} call & \SI{3.1}{\milli\second} & \SI{3.9}{\milli\second} & \SI{97}{\milli\second} \\
+LCvx (Clarabel SOCP, $N=20$) & per conic solve & \SI{13}{\milli\second} & \SI{19}{\milli\second} & \SI{98}{\milli\second} \\
+SCvx ($\le12$ QOCO subproblems) & per solve record & \SI{39}{\milli\second} & \SI{74}{\milli\second} & \SI{229}{\milli\second} \\
+LCvx fixed $t_f$ & per ignition tick & \SI{52}{\milli\second} & & \\
+LCvx free $t_f$ & per pre-ignition tick & \SI{560}{\milli\second} & & \SI{620}{\milli\second} \\
+SCvx & per pre-ignition tick & \SI{850}{\milli\second} & & \SI{1305}{\milli\second} \\\bottomrule
+\end{tabular}
+\end{table}
+The free-final-time search (eight golden-section iterations, drag continuation and the deferral
+check) dominates. SCvx's slowest pre-ignition tick exceeds the \SI{1}{\second} guidance period on
+this host; an embedded implementation would need warm starts and a bounded number of iterations.
+After ignition the convex laws only track the committed plan (\SI{50}{\hertz}, no solves).
+
+%======================================================================
+\section{Comparison of the two approaches}\label{sec:comparison}
+\begin{table}[!htbp]\centering\small
+\caption{ZEM/ZEV versus convex optimization, based on Sections~\ref{sec:results}--\ref{sec:compute}.}\label{tab:compare}
+\begin{tabularx}{\textwidth}{lYY}\toprule
+Criterion & ZEM/ZEV (analytic feedback) & LCvx / SCvx (optimization) \\\midrule
+Optimality & energy-optimal, not fuel-optimal; \SI{1269}{\kilo\gram} nominal & fuel-optimal per solve; \SI{1288}{\kilo\gram} (late) to \SI{2546}{\kilo\gram} (fixed $t_f$) depending on ignition \\
+Nominal accuracy & \SI{1.9}{\metre}, \SI{1.4}{\metre\per\second} & \SI{0.7}{\metre} (fixed $t_f$) to \SI{1.7}{\metre} (late), \SI{1.3}{}--\SI{1.4}{\metre\per\second} \\
+Navigation errors & robust (re-evaluated every \SI{20}{\milli\second}) & robust if gated; ungated outliers break long committed burns \\
+Model mismatch & thrust $-15\,\%$, mass $-6$ to $+3\,\%$ & fixed $t_f$: thrust $-15\,\%$, but fails any mass overestimate; late burns: mass $\pm3\,\%$, thrust $-10\,\%$, realistic actuators \\
+Dispersion & 71\,\% & 62--71\,\% (long burns), 0--12\,\% (late) \\
+Constraints & handled heuristically (saturation, gain floor, planning cone); glide slope not enforced & exact in the plan (bounds, tilt, glide slope, rate, upright final node) \\
+Compute & $<\SI{1.5}{\milli\second}$ (p95) & \SI{13}{}--\SI{39}{\milli\second} per solve, up to \SI{1.3}{\second} per tick \\
+Infeasibility & never infeasible; saturates & no plan $\Rightarrow$ coast; can fail to ignite \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Assessment.} Neither approach dominates. On this vehicle the decisive factors are not the
+optimality of the guidance law but (i) the no-hover throttle floor, which makes ignition timing the
+main propellant lever and forces a dedicated terminal phase, and (ii) the 1--2\,s attitude lag,
+which limits how fast lateral errors can be removed. ZEM/ZEV with latest-feasible ignition, a
+planning cone and the landing gate offers the best overall balance of propellant, robustness and
+compute. LCvx gives the most accurate nominal touchdown and the exact fuel optimum, and its
+fixed-$t_f$ baseline is robust to navigation errors and thrust loss. Flown as a single committed
+plan, however, it is sensitive to mass-estimate errors, and its late-ignition variant is not robust
+to lateral dispersion.
+
+%======================================================================
+\section{Assumptions, limitations and data sources}\label{sec:assumptions}
+\begin{itemize}
+\item \textbf{Guidance model}: 3-DOF point mass with constant planning gravity, vacuum dynamics
+  (ZEM/ZEV, LCvx), instantaneous thrust direction. The 6-DOF plant adds attitude dynamics, actuator
+  allocation, aerodynamics and optional actuator lag; this model gap is the main limitation found.
+\item \textbf{Mass}: the ESKF does not estimate mass; $\hat m$ is truth plus a bias (Section~\ref{sec:architecture}).
+\item \textbf{Actuators}: ideal for the comparison; realistic actuators only as a mismatch case.
+\item \textbf{Scenario}: flat, non-rotating Earth; a single \SI{300}{\metre} terminal-descent
+  scenario; reduced dispersion envelope. The rotating-Earth Project~2 landing scenario was not used.
+  The end-to-end mission was run with truth navigation only.
+\item \textbf{Statistics}: 5 seeds per deterministic case, 24 dispersion and 8 wind draws. Rates
+  carry wide confidence intervals (e.g.\ $\pm20$ percentage points at 50\,\% with 24 runs).
+\item \textbf{Tuning}: the convex laws were tuned for ignition timing, tracking gains and the gate;
+  replanning was tested but not tuned and its failure was not isolated.
+\item \textbf{Data}: Falcon~9-class vehicle values from the Project~2 configuration
+  (\path{configs/plant/vehicle/falcon9_stage1.yaml}); the sensor parameters are research
+  assumptions (\path{configs/gnc/navigation/synthetic_eskf.yaml}), not flight specifications.
+  Algorithms follow~\cite{acikmese2007,blackmore2010,acikmese2013,mao2016,simplicio2019,ebrahimi2008,guo2013}.
+\end{itemize}
+
+%======================================================================
+\section{Final question: likely failure causes on a real RLV and redesign}\label{sec:final}
+\begin{table}[!htbp]\centering\small
+\caption{Most likely causes of mission failure, the evidence from this study, and the redesign.}\label{tab:final}
+\begin{tabularx}{\textwidth}{lYY}\toprule
+Cause & Evidence here & Redesign \\\midrule
+1.\ Thrust-direction tracking assumed ideal & lateral speed at touchdown causes most dispersion failures; late-ignition LCvx fails even with truth navigation & model the thrust-vector dynamics in the plan (slew-rate cone, first-order lag state, as in the lag-aware ZEM/ZEV), or a 6-DOF SCvx; size the burn so lateral corrections fit the attitude bandwidth (planning cone) \\
+2.\ No hover: terminal reachability & engine cut \SI{1}{\metre} up gave 4/5 hard landings for fixed-$t_f$ LCvx; a hard-braking ending made touchdown speed sensitive to \SI{0.1}{\metre} altitude error & landing gate with a minimum-thrust terminal profile (implemented; nominal 5/5 for all laws); robust ignition margins for worst-case thrust and mass \\
+3.\ Thrust and mass uncertainty & beyond 20\,\% thrust loss no law lands; LCvx fails for any mass overestimate & online estimation of $T/m$ from the accelerometers; plan with worst-case bounds; replan at a rate the solver supports \\
+4.\ Committed plans without a fallback & with $\hat m$ 6\,\% low, fixed-$t_f$ LCvx never ignited (impact \SI{77}{\metre\per\second}) & always keep an analytic fallback (ZEM/ZEV) that takes over when a solve is infeasible or late; free final time instead of a fixed epoch \\
+5.\ Navigation outliers near touchdown & ungated GNSS outlier: 0/5 for fixed-$t_f$ LCvx; gated 5/5 & innovation gating, radar-altimeter priority in the last \SI{100}{\metre}, covariance-aware margins \\
+6.\ Compute budget & SCvx pre-ignition tick up to \SI{1.3}{\second} & embedded solver with warm starts and bounded iterations; precompute ignition tables \\\bottomrule
+\end{tabularx}
+\end{table}
+A practical flight architecture is therefore a \textbf{hybrid}: convex optimization computes the
+fuel-optimal ignition time and reference trajectory at a low rate, a ZEM/ZEV-type feedback law
+tracks it at the control rate and takes over whenever a solve is infeasible or late, and a gated
+terminal phase handles the last metres.
+
+%======================================================================
+\section{Guidance interface for Project 4}\label{sec:interface}
+Every guidance law is a swappable module with one contract, so the Project~4 controller can be
+designed against it without depending on the law behind it:
+\begin{lstlisting}
+initial_memory() -> memory                    # persistent guidance state
+__call__(x_hat, t, memory) -> (Command, memory)   # 1 Hz: solve / re-plan
+track(x_hat, t, memory)    -> (Command, memory)   # 50 Hz: feedback tracking (optional)
+\end{lstlisting}
+\code{Command} carries the phase tag, the active engines, the NED thrust vector, a thrust-aligned
+attitude reference $\bm q_\text{ref}$ (tilt capped at \SI{15}{\degree}) and a body-rate
+feed-forward $\bm\omega_\text{ref}$. The current attitude PD controller and the allocator turn it into
+throttle, gimbal, fin and RCS commands. The results identify what Project~4 should provide:
+\begin{itemize}
+\item \textbf{Attitude bandwidth.} Lateral performance is limited by the 1--2\,s lag between a
+  thrust-direction command and its realization. A faster attitude loop, or thrust-vector
+  feed-forward through the gimbal, directly widens the dispersion envelope that can be landed softly.
+\item \textbf{Thrust tracking.} Every law assumes the commanded thrust magnitude is delivered.
+  With realistic throttle lag the guidance needs either a throttle-lag state in the plan or an
+  inner thrust loop in the controller.
+\item \textbf{Guidance-to-control timing.} Convex plans are solved at \SI{1}{\hertz} and tracked at
+  \SI{50}{\hertz}; the terminal descent below the gate is a pure \SI{50}{\hertz} feedback law. The
+  controller should treat both as references with feed-forward.
+\end{itemize}
+
+\begin{thebibliography}{9}
+\bibitem{acikmese2007} B.~A\c{c}\i{}kme\c{s}e and S.~R.~Ploen, ``Convex programming approach to
+powered descent guidance for Mars landing,'' \emph{Journal of Guidance, Control, and Dynamics},
+30(5):1353--1366, 2007.
+\bibitem{blackmore2010} L.~Blackmore, B.~A\c{c}\i{}kme\c{s}e, and D.~P.~Scharf, ``Minimum-landing-error
+powered-descent guidance for Mars landing using convex optimization,'' \emph{Journal of Guidance,
+Control, and Dynamics}, 33(4):1161--1171, 2010.
+\bibitem{acikmese2013} B.~A\c{c}\i{}kme\c{s}e, J.~M.~Carson, and L.~Blackmore, ``Lossless
+convexification of nonconvex control bound and pointing constraints of the soft landing optimal
+control problem,'' \emph{IEEE Transactions on Control Systems Technology}, 21(6):2104--2113, 2013.
+\bibitem{mao2016} Y.~Mao, M.~Szmuk, and B.~A\c{c}\i{}kme\c{s}e, ``Successive convexification of
+non-convex optimal control problems and its convergence properties,'' \emph{IEEE Conference on
+Decision and Control}, 2016.
+\bibitem{simplicio2019} P.~Simpl\'icio, A.~Marcos, and S.~Bennani, ``Guidance of reusable launchers:
+improving descent and landing performance,'' \emph{Journal of Guidance, Control, and Dynamics},
+42(10):2206--2219, 2019.
+\bibitem{ebrahimi2008} B.~Ebrahimi, M.~Bahrami, and J.~Roshanian, ``Optimal sliding-mode guidance
+with terminal velocity constraint for fixed-interval propulsive maneuvers,'' \emph{Acta
+Astronautica}, 62(10--11):556--562, 2008.
+\bibitem{guo2013} Y.~Guo, M.~Hawkins, and B.~Wie, ``Applications of generalized zero-effort-miss/zero-effort-velocity
+feedback guidance algorithm,'' \emph{Journal of Guidance, Control, and Dynamics}, 36(3):810--820, 2013.
+\end{thebibliography}
+\end{document}

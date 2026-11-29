@@ -1,0 +1,15 @@
+# @package _global_
+# ZEM/ZEV with energy-optimal time-to-go (quartic re-solved every tick), from the ESKF estimate.
+#   python scripts/run_single.py +experiment=project3_zemzev_optimal
+defaults:
+  - _project3_common
+  - override /gnc/guidance: zemzev
+
+gnc:
+  guidance:
+    zemzev_tgo_mode: optimal
+    # Ignition planning cone: a lateral divert ignites earlier so the burn is long enough for
+    # the attitude loop (IC-dispersion soft rate 3/12 -> 11/12; no fuel change without a divert).
+    zemzev_ignition_tilt_max_deg: 5.0
+    # No landing gate: a moving t_go with a non-zero target velocity burns all propellant.
+    zemzev_gate_alt_m: null

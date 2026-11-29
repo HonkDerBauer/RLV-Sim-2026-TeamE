@@ -23,6 +23,9 @@ convex_slew_rate_max_mps3: null      # u-vector rate SOC ||u_{k+1}-u_k||<=rate*d
 
 # Touchdown-time policy.
 convex_replan: false                   # solve once at ignition; track the committed plan
+convex_ignition_defer_s: null          # free-tf only: null = ignite at the first feasible tick; e.g. 1.5 = latest feasible
+convex_ignition_defer_margin: 0.15     # deferral check AND committed plan use (1 - margin) * T_max (headroom)
+convex_ignition_defer_tilt_deg: null   # deferral-check tilt cone (e.g. 5): diverts ignite earlier; null = plan cone
 convex_touchdown_time_s: null           # optional terminal epoch from simulation start; null = free time
 convex_tf_min_s: 0.5                 # free-tf search lower bound [s]
 convex_tf_freeze_s: 2.0              # tf_go below this: fly out the committed plan
@@ -34,6 +37,8 @@ convex_tf_search_grid_fallback: true # scan a coarse tf grid if the line search 
 convex_terminal_slack: false      # hard terminal; no slack relaxation
 convex_terminal_vz_max_mps: null  # exact v[N]=0; a positive value enables a sink-speed window
 convex_terminal_upright: true     # w_xy[N]=0: final node may not tilt
+convex_gate_alt_m: null           # landing gate (gnc/guidance/terminal.py): null = plan ends at rest on the pad, engine off at t_f
+convex_touchdown_sink_mps: 1.0    # touchdown sink speed of the post-gate minimum-thrust profile
 convex_terminal_pos_weight: 100.0 # exact-penalty W (slack mode only)
 convex_terminal_vel_weight: 100.0
 

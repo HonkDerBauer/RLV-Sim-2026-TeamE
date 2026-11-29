@@ -14,6 +14,7 @@ import numpy as np
 
 from gnc.guidance.base import attitude_command, thrust_aligned_quat, thrust_command, upright_quat
 from gnc.guidance.convex.lcvx import min_fuel_fixed_dt, min_fuel_tf, solve_pdg
+from gnc.guidance.terminal import TerminalDescent, gate_speed, min_thrust_decel
 
 
 class LcvxGuidance:
@@ -49,7 +50,32 @@ class LcvxGuidance:
         reanchor_min_alt_m: float = 0.0,
         replan: bool = False,
         touchdown_time_s: float | None = None,
+        ignition_defer_s: float | None = None,
+        ignition_defer_margin: float = 0.15,
+        ignition_defer_tilt_deg: float | None = None,
+        gate_alt_m: float | None = None,
+        touchdown_sink_mps: float = 1.0,
     ):
+        # Latest-feasible ignition (free-time mode only). None/0 keeps the original rule: ignite
+        # at the FIRST guidance tick with a feasible continuous burn. With T_min/m > g a burn lit
+        # early must be long and shallow, which costs propellant. With a deferral interval the
+        # guidance keeps coasting while a plan with (1 - margin) * T_max still exists from the
+        # vacuum coast state ``ignition_defer_s`` later (must exceed the guidance period).
+        if ignition_defer_s is not None and (
+            not np.isfinite(ignition_defer_s) or ignition_defer_s < 0
+        ):
+            raise ValueError("ignition_defer_s must be a nonnegative finite number or None")
+        if not 0.0 <= float(ignition_defer_margin) < 1.0:
+            raise ValueError("ignition_defer_margin must lie in [0, 1)")
+        self.ignition_defer = float(ignition_defer_s or 0.0)
+        self.ignition_defer_margin = float(ignition_defer_margin)
+        # Optional planning cone for the deferral check only (ZEM/ZEV ``ignition_tilt_max_deg``
+        # analogue): a lateral divert that would need more tilt than this ignites earlier, so the
+        # burn is long enough for the attitude loop to follow. None = the plan's own tilt cone.
+        self.ignition_defer_theta = (
+            None if ignition_defer_tilt_deg is None else float(np.deg2rad(ignition_defer_tilt_deg))
+        )
+        self._theta_override = None
         # Fixed node spacing (AP-2007 Algorithm 1): tf = N*dt with an integer-N line search at
         # ignition, and every anchored re-solve keeps the same dt. None selects fixed-N free-time
         # golden-section search.
@@ -129,6 +155,24 @@ class LcvxGuidance:
         self.scale_pos = None if nominal["scale_pos"] is None else float(nominal["scale_pos"])
         self.scale_vel = None if nominal["scale_vel"] is None else float(nominal["scale_vel"])
         self.scale_accel = None if nominal["scale_accel"] is None else float(nominal["scale_accel"])
+        # Landing gate (optional, gnc/guidance/terminal.py): the plan ends ``gate_alt_m`` above
+        # the target descending at up to v_gate (minimum fuel drives the terminal sink to that
+        # bound); after the plan clock runs out a minimum-thrust velocity profile flies the last
+        # metres instead of cutting the engine above the ground.
+        self.terminal = None
+        if gate_alt_m is not None:
+            if not gate_alt_m > 0.0:
+                raise ValueError("gate_alt_m must be positive")
+            if terminal_slack:
+                raise ValueError("gate_alt_m requires hard terminal constraints")
+            a_max = min_thrust_decel(
+                self.rho_min - self.n_active * self.p_sea * self.nozzle_exit_area,
+                self.m_dry,
+                float(self.g[2]),
+            )
+            self.target = (self.target[0], self.target[1], self.target[2] - float(gate_alt_m))
+            self.terminal_vz_max = gate_speed(float(touchdown_sink_mps), a_max, float(gate_alt_m))
+            self.terminal = TerminalDescent(float(touchdown_sink_mps), float(self.g[2]))
 
     def initial_memory(self) -> dict:
         return {
@@ -198,7 +242,9 @@ class LcvxGuidance:
         # (N vs fixed-dt, slew_rate_max) are passed explicitly at the LCvx call sites instead.
         return dict(
             target=self.target,
-            theta_max=self.theta,
+            theta_max=self.theta
+            if getattr(self, "_theta_override", None) is None
+            else self._theta_override,
             gamma_gs=self.gamma,
             solver=self.solver,
             pos_scale=self.scale_pos,
@@ -427,7 +473,7 @@ class LcvxGuidance:
             raise ValueError("nonfinite drag-template coefficient")
         return d_seq
 
-    def _drag_continuation(self, r0, v0, m0, seed, logged, kind, fixed_tf=None):
+    def _drag_continuation(self, r0, v0, m0, seed, logged, kind, fixed_tf=None, rho_cap=None):
         """Advance from a drag-free seed to the FULL drag coefficient.
 
         Each successful SOCP becomes the next reference. On an infeasible step,
@@ -436,10 +482,12 @@ class LcvxGuidance:
         """
         if seed is None or not self._has_drag_template():
             return seed
+        # Pass the thrust cap only when one is active (keeps the default call contract).
+        cap_kw = {} if rho_cap is None else {"rho_cap": rho_cap}
         # SCvx can inherit this class but may override _plan without the LCvx
         # drag_fraction contract. Preserve its original single-pass behavior.
         if type(self) is not LcvxGuidance:
-            return logged(kind, lambda: self._plan(r0, v0, m0, drag_ref=(seed, 0.0)))
+            return logged(kind, lambda: self._plan(r0, v0, m0, drag_ref=(seed, 0.0), **cap_kw))
         current = seed
         fraction = 0.0
         step = 0.25
@@ -450,10 +498,16 @@ class LcvxGuidance:
             candidate = logged(
                 kind,
                 lambda source=current, f=target_fraction: (
-                    self._plan(r0, v0, m0, drag_ref=(source, 0.0), drag_fraction=f)
+                    self._plan(r0, v0, m0, drag_ref=(source, 0.0), drag_fraction=f, **cap_kw)
                     if fixed_tf is None
                     else self._fixed_plan(
-                        r0, v0, m0, fixed_tf, drag_ref=(source, 0.0), drag_fraction=f
+                        r0,
+                        v0,
+                        m0,
+                        fixed_tf,
+                        drag_ref=(source, 0.0),
+                        drag_fraction=f,
+                        **cap_kw,
                     )
                 ),
                 target_fraction,
@@ -655,6 +709,14 @@ class LcvxGuidance:
         m0 = float(np.asarray(x_hat.m))
         h = -float(r0[2])  # altitude (NED down is +z)
         tau = float(t) - float(t_ig)
+        if tau >= float(plan["tf"]) and getattr(self, "terminal", None) is not None:
+            rho_min_ach, rho_max_ach = self._achievable_bounds(h)
+            thrust = self.terminal.command(x_hat, rho_min_ach, rho_max_ach)
+            if thrust is None:
+                mem["terminal_stops"] = int(mem.get("terminal_stops", 0)) + 1
+                return self._engine_off(mem)
+            mem["terminal_descent_ticks"] = int(mem.get("terminal_descent_ticks", 0)) + 1
+            return self._command(thrust, mem, t)
         if tau >= float(plan["tf"]):
             # The optimizer owns the terminal condition. Do not hide a missed terminal state with
             # an unplanned minimum-thrust extension after the committed horizon.
@@ -749,20 +811,32 @@ class LcvxGuidance:
             fixed_tf = None if self.touchdown_time is None else self.touchdown_time - float(t)
             if fixed_tf is not None and fixed_tf <= 0:
                 return self._coast(mem)
+            defer = fixed_tf is None and getattr(self, "ignition_defer", 0.0) > 0.0
+            # With deferred ignition the COMMITTED plan also keeps the (1 - margin) thrust cap:
+            # a late min-fuel plan otherwise ends on a full-thrust arc where vertical-priority
+            # saturation leaves no lateral authority for feedback.
+            cap = (1.0 - self.ignition_defer_margin) * self.rho_max if defer else None
             new = logged(
                 "ignite_search" if fixed_tf is None else "ignite_fixed_time",
                 lambda: (
-                    self._plan(r0, v0, m0, grid_fallback=self.grid_fallback)
+                    self._plan(r0, v0, m0, rho_cap=cap, grid_fallback=self.grid_fallback)
                     if fixed_tf is None
                     else self._fixed_plan(r0, v0, m0, fixed_tf)
                 ),
             )
+            if new is None and cap is not None:
+                # Capped plan already infeasible (late): fall back to the full thrust range.
+                cap = None
+                new = logged(
+                    "ignite_search_uncapped",
+                    lambda: self._plan(r0, v0, m0, grid_fallback=self.grid_fallback),
+                )
             if new is not None and self._has_drag_template():
                 # Gradually increase drag and update the trajectory reference
                 # after each feasible SOCP-2 free-time solve; reject partial
                 # continuation if the full configured drag remains infeasible.
                 socp2 = self._drag_continuation(
-                    r0, v0, m0, new, logged, "ignite_drag_refine", fixed_tf=fixed_tf
+                    r0, v0, m0, new, logged, "ignite_drag_refine", fixed_tf=fixed_tf, rho_cap=cap
                 )
                 if socp2 is not None:
                     new = socp2
@@ -773,6 +847,25 @@ class LcvxGuidance:
                     new = None  # never commit a drag-free seed after drag-aware infeasibility
             if new is None:
                 return self._coast(mem)  # still too high to start a continuous burn
+            if defer:
+                # Latest-feasible ignition: keep coasting while a margined plan still exists from
+                # the predicted (drag-free, conservative) coast state one deferral later.
+                dt_c = self.ignition_defer
+                r1 = r0 + v0 * dt_c + 0.5 * self.g * dt_c**2
+                v1 = v0 + self.g * dt_c
+                cap = (1.0 - self.ignition_defer_margin) * self.rho_max
+                if -float(r1[2]) > 0.0:
+                    self._theta_override = self.ignition_defer_theta
+                    try:
+                        later = logged(
+                            "ignite_defer_check",
+                            lambda: self._plan(r1, v1, m0, rho_cap=cap, grid_fallback=False),
+                        )
+                    finally:
+                        self._theta_override = None
+                    if later is not None:
+                        mem["ignition_deferrals"] = int(mem.get("ignition_deferrals", 0)) + 1
+                        return self._coast(mem)
             mem["plan"], mem["t_ignite"], mem["ignited"] = new, float(t), True
             mem["last_replan_failed"] = False
             mem["t_ig0"], mem["tf0"] = float(t), new["tf"]

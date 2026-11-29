@@ -1,0 +1,9 @@
+# @package _global_
+# Project 3 shared settings: pad landing (scenario=pdg), ESKF navigation on synthetic sensors
+# (guidance sees only x_hat), ideal actuators (thrust tracking as assumed by the 3-DOF laws).
+# Realistic actuators, faults, wind and delay are robustness cases layered on top (see
+# scripts/run_guidance_campaign.py). Not used directly: included by the project3_<law> presets.
+defaults:
+  - override /scenario: pdg
+  - override /gnc/navigation: synthetic_eskf
+  - override /plant/actuator: ideal

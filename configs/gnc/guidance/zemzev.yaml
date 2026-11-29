@@ -41,3 +41,8 @@ zemzev_terminal_tilt_max_deg: 15.0 # lateral tilt cap in the endgame (= attitude
 zemzev_lateral_lag_tau_s: 0.0
 
 zemzev_log_every: 1        # telemetry record every N guidance/track ticks
+# Landing gate (gnc/guidance/terminal.py): null = off (aim for rest at the pad, engine off at t_f).
+# With a gate ZEM/ZEV targets a point this high above the pad at a sink speed sized for the
+# lightest mass, then a minimum-thrust velocity profile lands at zemzev_touchdown_sink_mps.
+zemzev_gate_alt_m: null
+zemzev_touchdown_sink_mps: 1.0

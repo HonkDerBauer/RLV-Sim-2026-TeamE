@@ -214,3 +214,38 @@ def test_scvx_ideal_actuator_soft_landing_regression():
     assert r.landing_speed < 2.0
     assert r.aux["solver"]["n_resolve"] == 0
     assert r.aux["solver"]["n_reanchor"] == 0
+
+
+def test_lcvx_latest_feasible_ignition_saves_fuel():
+    """Deferring ignition while a margined plan still exists lands softly on less propellant."""
+    from conftest import build_bundle, compose_cfg
+
+    from gnc.build import build_gnc
+    from gnc.navigation.identity import IdentityNav
+    from plant.dynamics import ic_from_scenario, initial_state
+    from sim.loop import run_closed_loop
+
+    def fly(extra):
+        ov = ["gnc/guidance=lcvx", "plant/actuator=ideal", *extra]
+        cfg, bundle = compose_cfg(ov), build_bundle(ov)
+        h = cfg.scenario.horizon
+        s0 = initial_state(ic_from_scenario(cfg.scenario, 0), bundle.params)
+        return run_closed_loop(
+            bundle,
+            s0,
+            build_gnc(cfg, bundle.params),
+            IdentityNav(),
+            t_max=float(h.t_max),
+            ctrl_dt=float(h.ctrl_dt),
+            plant_dt=float(cfg.plant_dt),
+            nav_dt=float(h.nav_dt),
+            guidance_dt=float(h.guidance_dt),
+            log_dt=float(h.log_dt),
+        )
+
+    first = fly([])
+    latest = fly(["gnc.guidance.convex_ignition_defer_s=1.5"])
+    assert first.aux["t_ignition"] == 0.0
+    assert latest.aux["t_ignition"] > first.aux["t_ignition"]
+    assert latest.landing_class == "soft" and latest.success
+    assert latest.fuel_margin > first.fuel_margin + 500.0  # ~1.2 t saved on the pdg case

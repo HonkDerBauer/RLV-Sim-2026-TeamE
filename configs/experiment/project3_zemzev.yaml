@@ -1,0 +1,17 @@
+# @package _global_
+# Project 3 analytical guidance: ZEM/ZEV, final time committed at ignition (t_go = t_f - t),
+# latest-feasible ignition, from the ESKF estimate. (6-DOF: less fuel than tgo_mode=optimal.)
+#   python scripts/run_single.py +experiment=project3_zemzev
+defaults:
+  - _project3_common
+  - override /gnc/guidance: zemzev
+
+gnc:
+  guidance:
+    zemzev_tgo_mode: fixed
+    # Ignition planning cone: a lateral divert ignites earlier so the burn is long enough for
+    # the attitude loop (IC-dispersion soft rate 3/12 -> 11/12; no fuel change without a divert).
+    zemzev_ignition_tilt_max_deg: 5.0
+    # Landing gate 3 m above the pad, then a minimum-thrust velocity profile to a 1 m/s touchdown
+    # (gnc/guidance/terminal.py). Fixes engine-off-above-ground and hard-braking endings.
+    zemzev_gate_alt_m: 3.0

@@ -1,0 +1,21 @@
+# @package _global_
+# LCvx with free final time (line search + grid fallback), glide slope, tilt cone, thrust rate.
+#   python scripts/run_single.py +experiment=project3_lcvx
+defaults:
+  - _project3_common
+  - override /gnc/guidance: lcvx
+
+gnc:
+  guidance:
+    convex_touchdown_time_s: null
+    convex_tracking_k_r: [0.1, 0.1, 1.0]
+    convex_tracking_k_v: [0.6, 0.6, 4.0]
+    # Latest-feasible ignition (first-feasible ignition at t=0 costs ~1.1 t more on pdg). The
+    # committed plan keeps 25 % thrust headroom; the deferral check plans inside a 3 deg cone so
+    # a lateral divert ignites earlier (best latest-ignition setting found; see docs).
+    convex_ignition_defer_s: 1.5
+    convex_ignition_defer_margin: 0.25
+    convex_ignition_defer_tilt_deg: 3.0
+    # Landing gate 3 m above the pad, then a minimum-thrust velocity profile to a 1 m/s touchdown
+    # (gnc/guidance/terminal.py). Fixes engine-off-above-ground and hard-braking endings.
+    convex_gate_alt_m: 3.0

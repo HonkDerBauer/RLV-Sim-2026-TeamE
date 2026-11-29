@@ -32,5 +32,6 @@ prior_position_offset: [0.0, 0.0, 0.0] # relative to configured nominal IC, neve
 prior_velocity_offset: [0.0, 0.0, 0.0]
 gyro_bias_rw_deg: 0.0005
 accel_bias_rw: 0.0005
+mass_estimate_bias_kg: 0.0       # x_hat.m = true mass + bias (the filter does not estimate mass)
 law:
   _target_: gnc.navigation.synthetic_eskf.build

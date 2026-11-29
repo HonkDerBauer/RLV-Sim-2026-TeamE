@@ -163,8 +163,12 @@ class SyntheticESKF:
         gnss_outlier_velocity_mps=(10.0, -10.0, 5.0),
         gnss_gate_threshold=None,
         radar_gate_threshold=None,
+        mass_estimate_bias_kg=0.0,
     ):
         self.sa = float(imu_accel_sigma)
+        # The filter does not estimate mass: x_hat.m is the vehicle's own propellant-gauge
+        # estimate, modelled as truth plus a fixed bias (0 = perfect gauging; mismatch study).
+        self.mass_bias = float(mass_estimate_bias_kg)
         self.sg = float(np.deg2rad(imu_gyro_sigma_deg))
         self.ba = np.asarray(accel_bias, float)
         self.bg = np.deg2rad(np.asarray(gyro_bias_deg, float))
@@ -355,7 +359,7 @@ class SyntheticESKF:
             v_ned=gv,
             q_bn=q,
             w_body=gyro,
-            m=float(state.m),
+            m=float(state.m) + self.mass_bias,
             t=t,
             accel_body=accel,
             gyro_body=gyro,
@@ -594,6 +598,7 @@ def build(ctx):
             "prior_velocity_sigma",
             "gyro_bias_rw_deg",
             "accel_bias_rw",
+            "mass_estimate_bias_kg",
         )
         if k in cfg
     }

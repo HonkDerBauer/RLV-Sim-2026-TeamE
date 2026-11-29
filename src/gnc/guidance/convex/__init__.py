@@ -31,6 +31,11 @@ def _convex_kw(gd) -> dict:
         ),
         tf_freeze_s=float(gd.convex_tf_freeze_s),
         replan=bool(gd.convex_replan),
+        ignition_defer_s=gd.get("convex_ignition_defer_s"),
+        ignition_defer_margin=float(gd.get("convex_ignition_defer_margin", 0.15)),
+        ignition_defer_tilt_deg=gd.get("convex_ignition_defer_tilt_deg"),
+        gate_alt_m=None if gd.get("convex_gate_alt_m") is None else float(gd.convex_gate_alt_m),
+        touchdown_sink_mps=float(gd.get("convex_touchdown_sink_mps", 1.0)),
     )
 
 

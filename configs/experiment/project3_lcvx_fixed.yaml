@@ -1,0 +1,18 @@
+# @package _global_
+# Project 3 REQUIRED optimization baseline: LCvx, fixed terminal time, thrust bounds, hard
+# terminal position/velocity constraints, minimum fuel; solved from the ESKF estimate.
+#   python scripts/run_single.py +experiment=project3_lcvx_fixed
+# The pdg free-time optimum is ~17.4 s; 18 s leaves a small margin.
+defaults:
+  - _project3_common
+  - override /gnc/guidance: lcvx
+
+gnc:
+  guidance:
+    convex_touchdown_time_s: 18.0
+    # Lateral tracking gains inside the attitude-loop bandwidth (the defaults 1/4 crash with ESKF).
+    convex_tracking_k_r: [0.1, 0.1, 1.0]
+    convex_tracking_k_v: [0.6, 0.6, 4.0]
+    # Landing gate 3 m above the pad, then a minimum-thrust velocity profile to a 1 m/s touchdown
+    # (gnc/guidance/terminal.py). Fixes engine-off-above-ground and hard-braking endings.
+    convex_gate_alt_m: 3.0

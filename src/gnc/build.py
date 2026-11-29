@@ -69,7 +69,9 @@ def _nominal_atmosphere(model: str, atm_params):
         p_base = np.array([101325.0, 22632.06, 5474.889, 868.0187, 110.9063, 66.93887, 3.956420])
         g0, r_air, gamma, r_earth = 9.80665, 287.05287, 1.4, 6356766.0
         delta_t = float(atm_params.delta_T)
-        density_scale = float(atm_params.density_scale)
+        # density_scale is a truth-side dispersion (model-mismatch knob): GNC plans on the
+        # nominal density, so it is deliberately NOT read here.
+        density_scale = 1.0
 
         def atmosphere(h):
             h_geom = max(float(h), 0.0)

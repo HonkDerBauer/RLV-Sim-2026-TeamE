@@ -45,8 +45,9 @@ import numpy as np
 from numpy.polynomial import Polynomial
 
 from core.frames import dcm_from_quat
-from gnc.guidance.flip_coast import pointing_from
 from gnc.guidance.base import attitude_command, thrust_aligned_quat, thrust_command, upright_quat
+from gnc.guidance.flip_coast import pointing_from
+from gnc.guidance.terminal import TerminalDescent, gate_speed, min_thrust_decel
 
 _UP = np.array([0.0, 0.0, -1.0])  # NED up
 
@@ -299,6 +300,8 @@ class ZemZevGuidance:
         fixed_tf_s: float | None = None,
         ignition_lookahead_s: float = 0.5,
         log_every: int = 1,
+        gate_alt_m: float | None = None,
+        touchdown_sink_mps: float = 1.0,
     ):
         if tgo_mode not in ("fixed", "optimal"):
             raise ValueError(f"tgo_mode must be 'fixed' or 'optimal', got {tgo_mode!r}")
@@ -344,12 +347,28 @@ class ZemZevGuidance:
         self.lag_tau = float(lateral_lag_tau_s)
         self.lag_upright = bool(lateral_upright_terminal) and self.lag_tau > 0.0
         if coast_attitude not in ("upright", "retrograde"):
-            raise ValueError(f"coast_attitude must be 'upright' or 'retrograde', got {coast_attitude!r}")
+            raise ValueError(
+                f"coast_attitude must be 'upright' or 'retrograde', got {coast_attitude!r}"
+            )
         self.coast_retrograde = coast_attitude == "retrograde"
         self.fixed_tf = None if fixed_tf_s is None else float(fixed_tf_s)
         self.ignition_lookahead = float(ignition_lookahead_s)
         self.log_every = max(int(log_every), 1)
         self.q_up = upright_quat()
+        # Landing gate (optional, see gnc/guidance/terminal.py): ZEM/ZEV targets a point
+        # ``gate_alt_m`` above the pad with a sink speed sized for the lightest plausible mass,
+        # then a minimum-thrust velocity profile flies the last metres. Without a gate the burn
+        # ends on a hard-braking arc and the engine is cut when the committed t_f runs out.
+        self.terminal = None
+        if gate_alt_m is not None:
+            if not gate_alt_m > 0.0:
+                raise ValueError("gate_alt_m must be positive")
+            a_max = min_thrust_decel(self._bounds(0.0)[0], self.m_dry, float(self.g[2]))
+            self.r_f = self.r_f.copy()
+            self.v_f = self.v_f.copy()
+            self.r_f[2] -= float(gate_alt_m)
+            self.v_f[2] = gate_speed(float(touchdown_sink_mps), a_max, float(gate_alt_m))
+            self.terminal = TerminalDescent(float(touchdown_sink_mps), float(self.g[2]))
 
     # -- memory ----------------------------------------------------------------------------
     def initial_memory(self) -> dict:
@@ -573,6 +592,20 @@ class ZemZevGuidance:
             )
 
         tgo_fixed = float(mem["zz_tf"]) - t
+        if tgo_fixed <= 0.0 and self.terminal is not None:
+            # Below the gate: minimum-thrust velocity profile to touchdown.
+            rho_min, rho_max = self._bounds(h)
+            thrust = self.terminal.command(x_hat, rho_min, rho_max)
+            if thrust is None:
+                mem["zz_cutoff"] = True
+                self._log(
+                    mem, self._record(t, "terminal_stop", 0.0, None, None, None, None, {}, t0)
+                )
+                return self._engine_off(mem)
+            mem["zz_terminal_ticks"] = int(mem.get("zz_terminal_ticks", 0)) + 1
+            mem["zz_thrust_mag"] = float(np.linalg.norm(thrust))
+            self._log(mem, self._record(t, "terminal", 0.0, None, None, None, thrust / m, {}, t0))
+            return self._thrust(thrust, mem)
         if tgo_fixed <= 0.0:
             mem["zz_cutoff"] = True
             self._log(mem, self._record(t, "cutoff", 0.0, None, None, None, None, {}, t0))
@@ -620,7 +653,9 @@ class ZemZevGuidance:
                 # the command with time constant tau. Plan from the acceleration already
                 # realized, estimated from the navigation attitude and the commanded |T|.
                 a_act = self._lateral_accel_estimate(x_hat, m, mem)
-                zem_l, zev_l = zem_zev_lag(r, v, a_act, self.r_f, self.v_f, self.g, t_lat, self.lag_tau)
+                zem_l, zev_l = zem_zev_lag(
+                    r, v, a_act, self.r_f, self.v_f, self.g, t_lat, self.lag_tau
+                )
                 # Optional ZEA: zero lateral acceleration (= upright attitude) at touchdown.
                 zea = -a_act * np.exp(-t_lat / self.lag_tau) if self.lag_upright else None
                 a_cmd[:2] = zem_zev_lag_accel(zem_l, zev_l, t_lat, self.lag_tau, zea)[:2]
@@ -707,4 +742,6 @@ def build(ctx):
         fixed_tf_s=None if gd.zemzev_fixed_tf_s is None else float(gd.zemzev_fixed_tf_s),
         ignition_lookahead_s=float(gd.zemzev_ignition_lookahead_s),
         log_every=int(gd.zemzev_log_every),
+        gate_alt_m=None if gd.get("zemzev_gate_alt_m") is None else float(gd.zemzev_gate_alt_m),
+        touchdown_sink_mps=float(gd.get("zemzev_touchdown_sink_mps", 1.0)),
     )

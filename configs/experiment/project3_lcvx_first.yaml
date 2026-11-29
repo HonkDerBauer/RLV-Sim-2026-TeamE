@@ -1,0 +1,10 @@
+# @package _global_
+# LCvx free time with the original FIRST-feasible ignition (lights at t=0 on pdg): robust, costly.
+#   python scripts/run_single.py +experiment=project3_lcvx_first
+defaults:
+  - project3_lcvx
+
+gnc:
+  guidance:
+    convex_ignition_defer_s: null
+    convex_ignition_defer_tilt_deg: null

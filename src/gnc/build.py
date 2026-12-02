@@ -221,6 +221,9 @@ def build_scheduler(cfg_sched, start_phase: str):
     """
     brake = bool(cfg_sched.powered_brake)
     flip = bool(cfg_sched.get("flip_coast", False))
+    entry_law = str(cfg_sched.get("entry_law", "retro"))
+    if entry_law not in ("retro", "scvx"):
+        raise ValueError(f"entry_law must be 'retro' or 'scvx', got {entry_law!r}")
     h_reentry_end = float(cfg_sched.reentry_end_altitude)
     h_switch = float(cfg_sched.switch_altitude)
     h_brake_end = float(cfg_sched.brake_end_altitude)
@@ -258,8 +261,15 @@ def build_scheduler(cfg_sched, start_phase: str):
     else:
         raise ValueError(f"unknown scheduler type: {stype}")
 
+    if entry_law == "scvx":
+        # The SCvx entry law flies the whole entry segment (burn + engine-off descent) and
+        # chooses ignition/cutoff itself: no separate aero phase, hand over at switch_altitude.
+        aero = phases.index(int(Phase.AERO_DESCENT))
+        del phases[aero]
+        del guards[aero - 1]  # the remaining aero->next guard (switch altitude) now ends entry
+        h_reentry_end = h_switch
     v_cut = cfg_sched.get("reentry_cutoff_speed_mps")
-    if v_cut is not None:
+    if v_cut is not None and entry_law == "retro":
         v_cut = float(v_cut)
         if not v_cut > 0.0:
             raise ValueError("reentry_cutoff_speed_mps must be positive")
@@ -358,6 +368,9 @@ def build_gnc(cfg, params) -> GNCStack:
                         -float(sched.brake_end_altitude),
                     ],
                     "convex_terminal_vz_max_mps": sink_limit,
+                    # The landing gate belongs to the final landing only: the brake plan ends
+                    # at the handoff altitude with its own sink-speed bound.
+                    "convex_gate_alt_m": None,
                 },
             )
         ctx = GncContext(
@@ -377,10 +390,22 @@ def build_gnc(cfg, params) -> GNCStack:
     )
     powered_final = make_powered_guidance(final_active, int(Phase.POWERED_DESCENT))
 
+    if str(sched.get("entry_law", "retro")) == "scvx":
+        from gnc.guidance.entry_scvx import build_entry_guidance
+
+        entry_guid = build_entry_guidance(
+            sched.get("entry") or {},
+            params,
+            nominal,
+            reentry_active,
+            float(sched.switch_altitude),
+            str(cfg.environment.atmosphere.model),
+            cfg.environment.gravity,
+        )
+    else:
+        entry_guid = ReentryBurnGuidance(float(reentry_active.sum()) * t1, reentry_active)
     phase_guidance = {
-        int(Phase.REENTRY_BURN): ReentryBurnGuidance(
-            float(reentry_active.sum()) * t1, reentry_active
-        ),
+        int(Phase.REENTRY_BURN): entry_guid,
         int(Phase.AERO_DESCENT): aero_guid,
         int(Phase.POWERED_DESCENT): powered_final,
     }

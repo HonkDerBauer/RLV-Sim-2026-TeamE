@@ -1,0 +1,32 @@
+{
+  "zemzev": {
+    "landing_class": "soft",
+    "miss_m": 4.265175658202279,
+    "speed_mps": 0.5929140110451832,
+    "vz_mps": 0.07200157151950544,
+    "tilt_deg": 0.5053948748953566,
+    "t_touchdown_s": 512.288,
+    "propellant_left_kg": 8789.568738782848,
+    "descent_propellant_kg": 39035.4748029111
+  },
+  "lcvx": {
+    "landing_class": "soft",
+    "miss_m": 2.868966332215874,
+    "speed_mps": 0.9941783533280345,
+    "vz_mps": 0.9906919242586035,
+    "tilt_deg": 0.03752709227081176,
+    "t_touchdown_s": 505.82,
+    "propellant_left_kg": 10001.855444023417,
+    "descent_propellant_kg": 37823.2151507389
+  },
+  "scvx": {
+    "landing_class": "soft",
+    "miss_m": 0.9757503101302901,
+    "speed_mps": 1.0507073724957723,
+    "vz_mps": 1.004722489177639,
+    "tilt_deg": 1.396470490114476,
+    "t_touchdown_s": 504.579,
+    "propellant_left_kg": 10420.545872304558,
+    "descent_propellant_kg": 37404.503575442126
+  }
+}

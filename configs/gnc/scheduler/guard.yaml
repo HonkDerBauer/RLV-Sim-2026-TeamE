@@ -13,3 +13,28 @@ switch_altitude: 2000.0
 brake_end_altitude: 800.0
 # Convex brake target uses this same altitude; final landing keeps its own target.
 brake_terminal_vz_max_mps: 180.0 # positive-down NED speed bound at the brake handoff
+
+# Entry segment law (post-flip until switch_altitude):
+#   retro - full retro thrust from reentry_start_altitude to reentry_cutoff_speed_mps, then aero
+#   scvx  - optimization-based: free-final-time SCvx with drag plans the burn and the engine-off
+#           descent to switch_altitude (src/gnc/guidance/entry_scvx.py); replaces the aero phase
+entry_law: retro
+entry:
+  nodes: 40                 # SCvx nodes over the entry segment
+  theta_max_deg: 5.0        # thrust within this cone around the reference retrograde direction
+                            # (wider cones leave the body at an angle of attack at cutoff: unmodelled lift)
+  q_max_pa: 80000.0         # dynamic-pressure path limit [Pa]
+  heat_max: 1.85e8          # heat-rate proxy sqrt(rho)|v|^3 limit (~ heuristic-burn peak)
+  v_handover_max_mps: 700.0 # speed bound at switch_altitude (landing-burn feasibility)
+  landing_reserve_kg: 6000.0 # propellant kept for the landing [kg]
+  aim_ne_m: [1646.0, -46.0] # drag-ballistic impact-point aim (N, E) [m] = impact point of the
+                            # nominal flight's 12 km handover state, from which ZEM/ZEV lands soft
+                            # (the landing burn shortens the range: aim past the ship)
+  replan_s: 2.0             # re-solve period from the estimate [s]
+  replan_stop_alt_m: 12500.0 # keep re-planning until the burn tail (no relight after cutoff)
+  attitude_lead_s: 8.0      # point to the planned burn direction this long before ignition
+  init_ignition_alts_m: [50000.0, 60000.0, 70000.0] # first-plan multi-start (non-convex timing)
+  init_cutoff_speed_mps: 900.0
+  iters: 25
+  trust_weight: 1.0
+  max_ip_err_m: 5000.0      # reject a plan whose nonlinear rollout misses by more

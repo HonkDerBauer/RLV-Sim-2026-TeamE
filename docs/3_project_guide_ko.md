@@ -30,6 +30,8 @@ RLV-Sim은 Falcon 9 계열 기체의 결합체 상승과 1단 재진입·하강�
 12. [확장 방법과 검증 코드](#extension)
 13. [현재 가정과 구현상 제한](#limitations)
 
+Project 3 유도 법칙(ZEM/ZEV, LCvx, SCvx)의 preset, 강건성 조건, 캠페인은 [11.14절](#project3-guidance)에 정리했다.
+
 차량 물리 실험부터 시작하려면 [개루프 시나리오·초기조건](#prescribed-experiments), [시나리오별 검증 목적](#scenario-verification-purpose), [적분 간격 검사](#convergence-check), [실행 검증 기록](#vehicle-check-records)을 참고한다.
 
 상승·MECO·짧은 무추력 구간의 구현과 검증은 [12.6절](#ascent-physics), 단분리·1단 관성비행은 [12.7절](#separation-physics), 자세 전환·부스트백 연결은 [12.8절](#boostback-physics)에 정리했다.
@@ -1173,6 +1175,8 @@ python scripts/view_replay.py
 | 일반 기본 설정 실행 | `python scripts/run_single.py` |
 | 이상 구동기 + LCvx | `python scripts/run_single.py plant/actuator=ideal gnc/guidance=lcvx` |
 | 이상 구동기 + SCvx | `python scripts/run_single.py plant/actuator=ideal gnc/guidance=scvx` |
+| Project 3: ESKF 추정 상태 기반 ZEM/ZEV | `python scripts/run_single.py +experiment=project3_zemzev` |
+| Project 3: 최종 시각 고정 LCvx | `python scripts/run_single.py +experiment=project3_lcvx_fixed` |
 | Monte Carlo | `python scripts/run_montecarlo.py run=montecarlo plant/actuator=ideal` |
 | 저장된 결과 재생 | `python scripts/view_replay.py` |
 | 좌표계 탐색 | `python scripts/view_frames.py` |
@@ -1725,6 +1729,150 @@ python scripts/check_convergence.py scenario=mass_depletion \
 기존 PDG·SCvx·재진입 폐루프와 핀 자세 제어 구간은 **추가 GNC 통합 실험**으로 유지한다. 제어 성능을 차량 물리 모델의 합격 기준에 섞지 않는다. 공개 비행 데이터 대조는 별도의 외부 검증 작업이며, 이 13개 공학 실험으로 대체하지 않는다.
 
 이 단계의 완료 조건은 13개 사례 각각의 목적·기준 조건·관찰량·현재 판정 범위가 정해지는 것이다. B–D의 공통 자동 검사와 정량 허용값 구현, 결과 재생성, 외부 비행 데이터 대조는 다음 단계에 수행한다. 여기서 기준 조건을 유지한다는 것은 문서상 비교 기준을 정한다는 뜻이며, YAML 변경을 막는 코드나 버전 잠금을 추가한 것은 아니다.
+
+<a id="project3-guidance"></a>
+
+### 11.14 Project 3 유도 실행: ZEM/ZEV와 LCvx
+
+Project 3의 각 유도 법칙은 `configs/experiment/project3_*.yaml`에 preset으로 정의되어 있다. preset은 `pdg` 착륙 시나리오(고도 300 m, 하강 속도 25 m/s), `synthetic_eskf` 항법(유도는 추정 상태 `x_hat`만 사용), `ideal` 구동기, 그리고 보고서 [project3_report.tex](../project3_report.tex)에서 사용한 유도 설정을 함께 선택한다. `experiment` 그룹은 루트 기본값에 없으므로 앞에 `+`를 붙인다.
+
+```bash
+# ZEM/ZEV: 점화 시 최종 시각 고정, 5° 점화 계획 원뿔, 3 m 착륙 게이트
+python scripts/run_single.py +experiment=project3_zemzev
+
+# 에너지 최적 time-to-go를 매 주기 다시 계산하는 ZEM/ZEV (착륙 게이트 없음)
+python scripts/run_single.py +experiment=project3_zemzev_optimal
+
+# 최종 시각 t_f = 18 s 고정 LCvx: Project 3 최적화 유도의 필수 기준
+python scripts/run_single.py +experiment=project3_lcvx_fixed
+
+# 자유 최종 시각 LCvx, 처음 가능한 유도 주기에서 점화
+python scripts/run_single.py +experiment=project3_lcvx_first
+
+# 자유 최종 시각 LCvx, 가장 늦게 가능한 시점에 점화 (추진제 최소)
+python scripts/run_single.py +experiment=project3_lcvx
+
+# SCvx (항력을 고려한 순차 볼록화), 가장 늦은 가능 점화
+python scripts/run_single.py +experiment=project3_scvx
+```
+
+| Preset | 유도 | 점화 | 착륙 종료 방식 |
+|---|---|---|---|
+| `project3_zemzev` | ZEM/ZEV, 점화 시 t_f 고정 | 가장 늦은 가능 시점, 5° 계획 원뿔 | 게이트 3 m |
+| `project3_zemzev_optimal` | ZEM/ZEV, 최적 t_go (Γ = 20) | 동일 | 없음 (게이트와 호환되지 않음) |
+| `project3_lcvx_fixed` | LCvx, t_f = 18 s 고정 | 처음 가능한 주기 | 게이트 3 m |
+| `project3_lcvx_first` | LCvx, 자유 t_f | 처음 가능한 주기 | 게이트 3 m |
+| `project3_lcvx` | LCvx, 자유 t_f | 1.5 s 지연 판정, 추력 여유 25 % | 게이트 3 m |
+| `project3_scvx` | SCvx, 자유 t_f | `project3_lcvx`와 동일 | 게이트 3 m |
+
+한 번 실행에 약 10–30 s가 걸린다. 결과는 `results/run_single/<날짜>/<시각>/`에 저장된다. 주요 파일은 `kpi.json`(착륙 등급, 착륙 위치 오차, 접지 속도, 남은 추진제), `trajectory.csv`, `plots/`, 항법 비교 그래프, 그리고 `python scripts/view_replay.py`로 재생하는 `replay.json`이다. ZEM/ZEV 실행은 `zemzev_log.json`(주기별 t_go, ZEM, ZEV, 명령 가속도와 포화 후 가속도)을, 볼록 최적화 유도는 `solver_stats.json`(풀이별 상태·반복 횟수·풀이 시간)을 추가로 저장한다.
+
+**preset 위에 강건성 조건 추가.** 11.4–11.5절의 인자는 preset 뒤에 그대로 붙일 수 있다.
+
+```bash
+# 다른 항법 잡음 시드
+python scripts/run_single.py +experiment=project3_zemzev seed=3
+
+# 초기조건 분산 (보고서에서 사용한 범위)
+python scripts/run_single.py +experiment=project3_zemzev seed=5 \
+  scenario.dispersion.enable=true \
+  'scenario.dispersion.pos_sigma=[10.0,10.0,15.0]' \
+  'scenario.dispersion.vel_sigma=[1.0,1.0,2.0]'
+
+# 모델 불일치: 추력 15 % 감소, 질량 추정 +3 % (900 kg), 현실적 구동기
+python scripts/run_single.py +experiment=project3_lcvx_fixed fault=engine_underperform
+python scripts/run_single.py +experiment=project3_zemzev gnc.navigation.mass_estimate_bias_kg=900
+python scripts/run_single.py +experiment=project3_zemzev plant/actuator=realistic
+
+# 항법 고장: 8 s부터 GNSS 두절, 12 s에 GNSS 이상값과 혁신(NIS) 게이트
+python scripts/run_single.py +experiment=project3_lcvx_fixed \
+  gnc.navigation.gnss_outage_start=8.0 gnc.navigation.gnss_outage_end=60.0
+python scripts/run_single.py +experiment=project3_lcvx_fixed \
+  'gnc.navigation.gnss_outlier_times=[12.0]' gnc.navigation.gnss_gate_threshold=16.812
+
+# 바람과 전달 지연
+python scripts/run_single.py +experiment=project3_zemzev environment/wind=dryden seed=2
+python scripts/run_single.py +experiment=project3_zemzev gnc.delay_ticks=2
+
+# 비교: 참값 항법, 또는 착륙 게이트가 없는 원래 종료 방식
+python scripts/run_single.py +experiment=project3_zemzev gnc/navigation=identity
+python scripts/run_single.py +experiment=project3_lcvx_fixed gnc.guidance.convex_gate_alt_m=null
+python scripts/run_single.py +experiment=project3_zemzev gnc.guidance.zemzev_gate_alt_m=null
+```
+
+**주요 유도 인자.**
+
+| 인자 | 의미 |
+|---|---|
+| `gnc.guidance.zemzev_tgo_mode=fixed\|optimal` | 점화 시 t_f 고정 또는 에너지 최적 t_go 재계산 |
+| `gnc.guidance.zemzev_ignition_tilt_max_deg=5.0` | 점화 계획 원뿔; 측면 이동이 필요하면 더 일찍 점화 |
+| `gnc.guidance.zemzev_gate_alt_m=3.0` / `convex_gate_alt_m=3.0` | 착륙 게이트 고도; `null`이면 게이트 없음 |
+| `gnc.guidance.zemzev_touchdown_sink_mps=1.0` / `convex_touchdown_sink_mps=1.0` | 게이트 이후 목표 접지 하강 속도 |
+| `gnc.guidance.convex_touchdown_time_s=18.0` | 고정 최종 시각(시뮬레이션 시작 기준 초); `null`이면 자유 |
+| `gnc.guidance.convex_ignition_defer_s=1.5` | 가장 늦은 가능 점화; `null`이면 처음 가능한 주기 |
+| `gnc.guidance.convex_ignition_defer_margin=0.25` | 지연 점화 계획이 남겨 두는 추력 여유 |
+| `gnc.guidance.convex_replan=true` | 점화 후 1 Hz 재계획 (시험했으나 preset에서는 꺼 둠) |
+| `gnc.guidance.convex_tracking_k_r`, `convex_tracking_k_v` | 계획 추적 이득(N/E/D); preset은 `[0.1,0.1,1.0]`, `[0.6,0.6,4.0]` |
+
+**캠페인, 보고서 그림과 테스트.** 캠페인은 모든 preset을 모든 조건에서 고정 시드로 실행한다(792회, worker 7개로 약 13분). 생성 스크립트는 그 결과로 `report_assets/guidance_*`의 보고서 그림과 표를 만든다.
+
+```bash
+# 보고서에 사용한 전체 캠페인
+python scripts/run_guidance_campaign.py --out results/guidance_campaign/latest
+
+# 빠른 확인: 조건당 시드 1개, 분산 4회와 바람 2회, 두 법칙만
+python scripts/run_guidance_campaign.py --quick --laws zemzev lcvx_fixed --out results/guidance_campaign/quick
+
+# 착륙 게이트 없는 비교 캠페인 (보고서의 "Effect of the landing gate" 절)
+python scripts/run_guidance_campaign.py --no-gate \
+  --laws zemzev lcvx_fixed lcvx_first lcvx_free scvx --out results/guidance_campaign/no_gate
+
+# 두 캠페인으로 그림과 LaTeX 표 생성
+python report_assets/generate_guidance.py
+
+# 유도 테스트
+python -m pytest tests/gnc/test_zemzev.py tests/gnc/test_terminal.py \
+  tests/gnc/test_truth_isolation.py tests/gnc/test_convex_guidance.py
+```
+
+**발사부터 착륙까지.** `scenario=launch_to_landing`은 이륙부터 해상 바지선 착륙까지 한 번에 실행하며, 착륙 연소에 ZEM/ZEV를 사용한다([launch_to_landing.md](reference/launch_to_landing.md) 참고).
+
+```bash
+# ZEM/ZEV 착륙, 단일 엔진 (3-0-1)
+python scripts/run_single.py scenario=launch_to_landing
+
+# LCvx / SCvx 착륙: 3엔진 감속으로 3 km까지, 이후 단일 엔진 착륙 (3-0-3-1)
+python scripts/run_single.py +experiment=project3_l2l_lcvx
+python scripts/run_single.py +experiment=project3_l2l_scvx
+
+# 세 법칙의 비교 그림과 표 (report_assets/guidance_full_flight.*)
+python report_assets/generate_full_flight.py
+```
+
+12 km / 670 m/s 전환 시점에서는 단일 엔진 볼록 계획이 성립하지 않는다(항력 없이 정지하려면 약 24 km가 필요). 따라서 볼록 최적화 유도에는 3엔진 감속이 필요하다. 이 실행들은 참값 항법을 사용하며, `gnc/navigation=synthetic_eskf`에서는 전체 비행이 아직 연착륙하지 못한다(미해결 사항, 보고서 "Whole flight" 절).
+
+**착륙 이전 구간의 최적화 기반 유도.** 상승과 재진입 연소도 최적화 기반으로 수행할 수 있다. 착륙은 12 km부터 ZEM/ZEV를 그대로 사용한다.
+
+```bash
+# SCvx 재진입 유도: 항력을 포함한 자유 종료시간 SCvx가 단 한 번의 재진입 연소와 12 km까지의
+# 엔진 정지 하강을 계획한다(가열·동압·전환 속도 제한, 낙하점 조준). 추정 상태로 2초마다 재계산
+python scripts/run_single.py +experiment=project3_l2l_entry_scvx
+# 기준: 같은 착륙 설정의 휴리스틱 재진입 연소
+python scripts/run_single.py +experiment=project3_l2l_entry_retro
+
+# 최적화된 개루프 상승(6-DOF 직접 사격 + SLSQP, 작업자 4개로 약 4분).
+# configs/experiment/project3_l2l_opt.yaml 과 report_assets/ascent_opt.json 을 생성
+python scripts/optimize_ascent.py --workers 4 --maxiter 15
+# 전체 비행: 최적화 상승 + SCvx 재진입 + ZEM/ZEV 착륙
+python scripts/run_single.py +experiment=project3_l2l_opt
+
+# 분산 사례를 포함한 그림과 표 (report_assets/guidance_entry_opt*.*, 약 15분)
+python report_assets/generate_entry_opt.py
+```
+
+재진입 설정은 `gnc.scheduler.entry`(`configs/gnc/scheduler/altitude.yaml`)에 있으며 `gnc.scheduler.entry_law=scvx`로 선택한다. 테스트: `pytest tests/gnc/test_entry_scvx.py`.
+
+**Windows (PowerShell).** `.venv\Scripts\Activate.ps1`로 환경을 활성화하고 같은 명령을 쓰거나, 인터프리터를 직접 호출한다. 예: `.venv\Scripts\python scripts\run_single.py +experiment=project3_zemzev`. `'scenario.dispersion.pos_sigma=[10.0,10.0,15.0]'`처럼 작은따옴표로 감싼 목록 인자는 그대로 동작한다. 줄 끝의 `\`는 백틱(`` ` ``)으로 바꾸거나 명령을 한 줄로 쓴다.
 
 <a id="extension"></a>
 

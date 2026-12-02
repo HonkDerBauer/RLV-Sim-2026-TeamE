@@ -1,0 +1,10 @@
+# @package _global_
+# Baseline for project3_l2l_entry_scvx: the heuristic entry burn (full retro thrust from 60 km to
+# 800 m/s) with the SAME landing settings (ZEM/ZEV from 12 km with a contact cutoff).
+#   python scripts/run_single.py +experiment=project3_l2l_entry_retro
+defaults:
+  - override /scenario: launch_to_landing
+
+gnc:
+  guidance:
+    zemzev_contact_cutoff_alt_m: 0.15

@@ -46,3 +46,6 @@ zemzev_log_every: 1        # telemetry record every N guidance/track ticks
 # lightest mass, then a minimum-thrust velocity profile lands at zemzev_touchdown_sink_mps.
 zemzev_gate_alt_m: null
 zemzev_touchdown_sink_mps: 1.0
+# Engine cutoff below this altitude [m] while sinking slower than 2 m/s (null = off). Needed with
+# tgo_mode=optimal, whose re-solved t_go never expires at the deck.
+zemzev_contact_cutoff_alt_m: null

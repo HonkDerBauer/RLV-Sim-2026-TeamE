@@ -302,6 +302,7 @@ class ZemZevGuidance:
         log_every: int = 1,
         gate_alt_m: float | None = None,
         touchdown_sink_mps: float = 1.0,
+        contact_cutoff_alt_m: float | None = None,
     ):
         if tgo_mode not in ("fixed", "optimal"):
             raise ValueError(f"tgo_mode must be 'fixed' or 'optimal', got {tgo_mode!r}")
@@ -360,6 +361,11 @@ class ZemZevGuidance:
         # then a minimum-thrust velocity profile flies the last metres. Without a gate the burn
         # ends on a hard-braking arc and the engine is cut when the committed t_f runs out.
         self.terminal = None
+        # Contact cutoff: with a re-optimized t_go the clock never runs out near the ground (t_go
+        # is re-solved to ~2 s at zero speed), so the engine would hold the vehicle on the deck.
+        self.contact_cutoff_alt = (
+            None if contact_cutoff_alt_m is None else float(contact_cutoff_alt_m)
+        )
         if gate_alt_m is not None:
             if not gate_alt_m > 0.0:
                 raise ValueError("gate_alt_m must be positive")
@@ -592,6 +598,10 @@ class ZemZevGuidance:
             )
 
         tgo_fixed = float(mem["zz_tf"]) - t
+        if self.contact_cutoff_alt is not None and h < self.contact_cutoff_alt and v[2] < 2.0:
+            mem["zz_cutoff"] = True
+            self._log(mem, self._record(t, "contact_cutoff", 0.0, None, None, None, None, {}, t0))
+            return self._engine_off(mem)
         if tgo_fixed <= 0.0 and self.terminal is not None:
             # Below the gate: minimum-thrust velocity profile to touchdown.
             rho_min, rho_max = self._bounds(h)
@@ -743,5 +753,10 @@ def build(ctx):
         ignition_lookahead_s=float(gd.zemzev_ignition_lookahead_s),
         log_every=int(gd.zemzev_log_every),
         gate_alt_m=None if gd.get("zemzev_gate_alt_m") is None else float(gd.zemzev_gate_alt_m),
+        contact_cutoff_alt_m=(
+            None
+            if gd.get("zemzev_contact_cutoff_alt_m") is None
+            else float(gd.zemzev_contact_cutoff_alt_m)
+        ),
         touchdown_sink_mps=float(gd.get("zemzev_touchdown_sink_mps", 1.0)),
     )

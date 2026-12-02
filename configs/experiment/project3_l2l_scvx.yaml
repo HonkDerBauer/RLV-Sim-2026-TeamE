@@ -1,0 +1,23 @@
+# @package _global_
+# Whole flight (liftoff -> droneship) with SCvx (drag-aware) instead of ZEM/ZEV for the landing.
+#   python scripts/run_single.py +experiment=project3_l2l_scvx
+# As for LCvx, a single-engine plan is infeasible from the 12 km / ~670 m/s handover (it would need
+# ~24 km to stop without drag), so SCvx flies the 3-0-3-1 profile: a 3-engine brake to 3 km at
+# <= 120 m/s, then the single-engine landing with the 3 m gate. Latest-feasible ignition keeps
+# 25 % thrust headroom, so the tracker can throttle down when drag helps. Truth navigation
+# (scenario default); with synthetic_eskf this configuration does not land (open point).
+defaults:
+  - override /scenario: launch_to_landing
+  - override /gnc/guidance: scvx
+
+gnc:
+  scheduler:
+    powered_brake: true
+    brake_end_altitude: 3000.0
+    brake_terminal_vz_max_mps: 120.0
+  guidance:
+    convex_tracking_k_r: [0.1, 0.1, 1.0]
+    convex_tracking_k_v: [0.6, 0.6, 4.0]
+    convex_ignition_defer_s: 1.5
+    convex_ignition_defer_margin: 0.25
+    convex_gate_alt_m: 3.0

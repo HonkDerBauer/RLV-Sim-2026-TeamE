@@ -57,6 +57,8 @@ This guide reflects the shared runner, prescribed-input open-loop experiments, a
 12. [Extension and verification code](#extension)
 13. [Assumptions and implementation limits](#limitations)
 
+For the Project 3 guidance laws (ZEM/ZEV, LCvx, SCvx), presets, robustness cases and the campaign, see [section 11.14](#project3-guidance).
+
 To start with vehicle physics experiments, see [open-loop scenarios and initial conditions](#prescribed-experiments), [verification objectives by scenario](#scenario-verification-purpose), [integration-step checks](#convergence-check), and [verification run records](#vehicle-check-records).
 
 <a id="overview"></a>
@@ -1196,6 +1198,8 @@ The installation command also installs `pandas`, which is required for sensor CS
 | Default run | `python scripts/run_single.py` |
 | Ideal actuation + LCvx | `python scripts/run_single.py plant/actuator=ideal gnc/guidance=lcvx` |
 | Ideal actuation + SCvx | `python scripts/run_single.py plant/actuator=ideal gnc/guidance=scvx` |
+| Project 3: ZEM/ZEV from the ESKF estimate | `python scripts/run_single.py +experiment=project3_zemzev` |
+| Project 3: LCvx, fixed final time | `python scripts/run_single.py +experiment=project3_lcvx_fixed` |
 | Monte Carlo | `python scripts/run_montecarlo.py run=montecarlo plant/actuator=ideal` |
 | Replay saved results | `python scripts/view_replay.py` |
 | Explore coordinate frames | `python scripts/view_frames.py` |
@@ -1746,6 +1750,151 @@ Reference runs use `seed=0`, no initial-condition dispersion, no wind, and no fa
 Retain the existing PDG, SCvx, and reentry closed-loop cases and fin attitude-control segments as **additional GNC integration experiments**. Keep control performance separate from vehicle physics acceptance criteria. Comparison with public flight data is a separate external validation task and is not replaced by these 13 engineering experiments.
 
 This stage is complete when the purpose, reference conditions, observables, and scope of current verdicts are defined for all 13 cases. Implementing common automated checks and quantitative tolerances for groups B–D, regenerating results, and comparing against external flight data belong to the next stage. Retaining reference conditions here means documenting the comparison baseline; it does not introduce code that blocks YAML changes or locks versions.
+
+<a id="project3-guidance"></a>
+
+### 11.14 Project 3 guidance runs: ZEM/ZEV and LCvx
+
+Each Project 3 guidance law has a preset in `configs/experiment/project3_*.yaml`. A preset selects the `pdg` landing scenario (300 m altitude, 25 m/s descent), `synthetic_eskf` navigation (guidance sees only the estimate `x_hat`), `ideal` actuators and the guidance settings used in the report [project3_report.tex](../project3_report.tex). The `experiment` group is not in the root defaults, so write it with a leading `+`.
+
+```bash
+# ZEM/ZEV: committed final time, 5° ignition planning cone, 3 m landing gate
+python scripts/run_single.py +experiment=project3_zemzev
+
+# ZEM/ZEV with energy-optimal time-to-go (re-solved every tick; no landing gate)
+python scripts/run_single.py +experiment=project3_zemzev_optimal
+
+# LCvx with fixed final time t_f = 18 s: the required Project 3 optimization baseline
+python scripts/run_single.py +experiment=project3_lcvx_fixed
+
+# LCvx with free final time, ignition at the first feasible guidance tick
+python scripts/run_single.py +experiment=project3_lcvx_first
+
+# LCvx with free final time, latest-feasible ignition (least propellant)
+python scripts/run_single.py +experiment=project3_lcvx
+
+# SCvx (drag-aware successive convexification), latest-feasible ignition
+python scripts/run_single.py +experiment=project3_scvx
+```
+
+| Preset | Guidance | Ignition | Landing ending |
+|---|---|---|---|
+| `project3_zemzev` | ZEM/ZEV, t_f committed at ignition | latest feasible, 5° planning cone | gate 3 m |
+| `project3_zemzev_optimal` | ZEM/ZEV, optimal t_go (Γ = 20) | same | none (incompatible with the gate) |
+| `project3_lcvx_fixed` | LCvx, fixed t_f = 18 s | first feasible tick | gate 3 m |
+| `project3_lcvx_first` | LCvx, free t_f | first feasible tick | gate 3 m |
+| `project3_lcvx` | LCvx, free t_f | deferred 1.5 s, 25 % thrust headroom | gate 3 m |
+| `project3_scvx` | SCvx, free t_f | same as `project3_lcvx` | gate 3 m |
+
+A run takes about 10–30 s. Results are written to `results/run_single/<date>/<time>/`. The most useful files are `kpi.json` (landing class, miss distance, touchdown speed, propellant margin), `trajectory.csv`, `plots/`, the navigation comparison plots, and `replay.json` for `python scripts/view_replay.py`. ZEM/ZEV runs also write `zemzev_log.json` (t_go, ZEM, ZEV, commanded and saturated acceleration per tick); the convex laws write `solver_stats.json` (status, iterations and solve time per solve).
+
+**Robustness cases on top of a preset.** Any argument from sections 11.4–11.5 can be added after the preset:
+
+```bash
+# Different navigation-noise seed
+python scripts/run_single.py +experiment=project3_zemzev seed=3
+
+# Initial-condition dispersion (envelope used in the report)
+python scripts/run_single.py +experiment=project3_zemzev seed=5 \
+  scenario.dispersion.enable=true \
+  'scenario.dispersion.pos_sigma=[10.0,10.0,15.0]' \
+  'scenario.dispersion.vel_sigma=[1.0,1.0,2.0]'
+
+# Model mismatch: 15 % thrust loss, mass estimate +3 % (900 kg), realistic actuators
+python scripts/run_single.py +experiment=project3_lcvx_fixed fault=engine_underperform
+python scripts/run_single.py +experiment=project3_zemzev gnc.navigation.mass_estimate_bias_kg=900
+python scripts/run_single.py +experiment=project3_zemzev plant/actuator=realistic
+
+# Navigation faults: GNSS outage from 8 s, GNSS outlier at 12 s with an innovation gate
+python scripts/run_single.py +experiment=project3_lcvx_fixed \
+  gnc.navigation.gnss_outage_start=8.0 gnc.navigation.gnss_outage_end=60.0
+python scripts/run_single.py +experiment=project3_lcvx_fixed \
+  'gnc.navigation.gnss_outlier_times=[12.0]' gnc.navigation.gnss_gate_threshold=16.812
+
+# Wind and transport delay
+python scripts/run_single.py +experiment=project3_zemzev environment/wind=dryden seed=2
+python scripts/run_single.py +experiment=project3_zemzev gnc.delay_ticks=2
+
+# Comparisons: truth navigation, or the original ending without the landing gate
+python scripts/run_single.py +experiment=project3_zemzev gnc/navigation=identity
+python scripts/run_single.py +experiment=project3_lcvx_fixed gnc.guidance.convex_gate_alt_m=null
+python scripts/run_single.py +experiment=project3_zemzev gnc.guidance.zemzev_gate_alt_m=null
+```
+
+**Important guidance arguments.**
+
+| Argument | Meaning |
+|---|---|
+| `gnc.guidance.zemzev_tgo_mode=fixed\|optimal` | committed t_f or re-solved energy-optimal t_go |
+| `gnc.guidance.zemzev_ignition_tilt_max_deg=5.0` | ignition planning cone; a lateral divert ignites earlier |
+| `gnc.guidance.zemzev_gate_alt_m=3.0` / `convex_gate_alt_m=3.0` | landing-gate altitude; `null` = no gate |
+| `gnc.guidance.zemzev_touchdown_sink_mps=1.0` / `convex_touchdown_sink_mps=1.0` | touchdown sink speed after the gate |
+| `gnc.guidance.convex_touchdown_time_s=18.0` | fixed final time (seconds from simulation start); `null` = free |
+| `gnc.guidance.convex_ignition_defer_s=1.5` | latest-feasible ignition; `null` = first feasible tick |
+| `gnc.guidance.convex_ignition_defer_margin=0.25` | thrust headroom kept by the deferred plan |
+| `gnc.guidance.convex_replan=true` | 1 Hz re-solve after ignition (tested, off in the presets) |
+| `gnc.guidance.convex_tracking_k_r`, `convex_tracking_k_v` | plan-tracking gains (N/E/D); presets use `[0.1,0.1,1.0]`, `[0.6,0.6,4.0]` |
+
+**Campaign, report figures and tests.** The campaign runs every preset over all cases with fixed seeds (792 runs, about 13 minutes on 7 worker processes); the generator turns it into the report figures and tables in `report_assets/guidance_*`.
+
+```bash
+# Full campaign used in the report
+python scripts/run_guidance_campaign.py --out results/guidance_campaign/latest
+
+# Quick check: 1 seed per case, 4 dispersion and 2 wind draws, two laws
+python scripts/run_guidance_campaign.py --quick --laws zemzev lcvx_fixed --out results/guidance_campaign/quick
+
+# Comparison campaign without the landing gate (report section "Effect of the landing gate")
+python scripts/run_guidance_campaign.py --no-gate \
+  --laws zemzev lcvx_fixed lcvx_first lcvx_free scvx --out results/guidance_campaign/no_gate
+
+# Figures and LaTeX tables from both campaigns
+python report_assets/generate_guidance.py
+
+# Guidance tests
+python -m pytest tests/gnc/test_zemzev.py tests/gnc/test_terminal.py \
+  tests/gnc/test_truth_isolation.py tests/gnc/test_convex_guidance.py
+```
+
+**End-to-end mission.** `scenario=launch_to_landing` flies from liftoff to a droneship landing in one run and uses ZEM/ZEV for the landing burn (see [launch_to_landing.md](reference/launch_to_landing.md)):
+
+```bash
+# ZEM/ZEV landing, single engine (3-0-1)
+python scripts/run_single.py scenario=launch_to_landing
+
+# LCvx / SCvx landing: 3-engine brake to 3 km, then single-engine landing (3-0-3-1)
+python scripts/run_single.py +experiment=project3_l2l_lcvx
+python scripts/run_single.py +experiment=project3_l2l_scvx
+
+# Comparison figure and table of all three (report_assets/guidance_full_flight.*)
+python report_assets/generate_full_flight.py
+```
+
+A single-engine convex plan is infeasible from the 12 km / 670 m/s handover (without drag it would need about 24 km to stop), so the convex laws need the 3-engine brake. These runs use truth navigation; with `gnc/navigation=synthetic_eskf` the whole flight does not yet land softly (open point, report section "Whole flight").
+
+**Optimization-based guidance before the landing.** The ascent and the entry burn can also be optimization-based; the landing stays ZEM/ZEV from 12 km:
+
+```bash
+# SCvx entry guidance: free-final-time SCvx with drag plans ONE entry burn and the engine-off
+# descent to 12 km (heating, dynamic-pressure and handover-speed limits, impact-point aim),
+# re-solved every 2 s from the estimate
+python scripts/run_single.py +experiment=project3_l2l_entry_scvx
+# baseline: heuristic entry burn with the same landing settings
+python scripts/run_single.py +experiment=project3_l2l_entry_retro
+
+# Optimized open-loop ascent (SLSQP shooting on the 6-DOF, ~4 min with 4 workers); writes
+# configs/experiment/project3_l2l_opt.yaml and report_assets/ascent_opt.json
+python scripts/optimize_ascent.py --workers 4 --maxiter 15
+# whole flight: optimized ascent + SCvx entry + ZEM/ZEV landing
+python scripts/run_single.py +experiment=project3_l2l_opt
+
+# Figures and tables incl. dispersion cases (report_assets/guidance_entry_opt*.*, ~15 min)
+python report_assets/generate_entry_opt.py
+```
+
+Entry settings live in `gnc.scheduler.entry` (`configs/gnc/scheduler/altitude.yaml`), selected by `gnc.scheduler.entry_law=scvx`; tests: `pytest tests/gnc/test_entry_scvx.py`.
+
+**Windows (PowerShell).** Activate the environment with `.venv\Scripts\Activate.ps1` and use the same commands, or call the interpreter directly, e.g. `.venv\Scripts\python scripts\run_single.py +experiment=project3_zemzev`. Single-quoted list arguments such as `'scenario.dispersion.pos_sigma=[10.0,10.0,15.0]'` work unchanged; replace the trailing `\` line continuation with a backtick or write the command on one line.
 
 <a id="extension"></a>
 

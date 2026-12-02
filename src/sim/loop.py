@@ -354,6 +354,9 @@ def _attach_gnc_aux(result, gnc_mem):
     result.aux["control"] = _control_stats(_collect_mem_lists(gnc_mem, "control_timing"))
     result.aux["plan_ignition"] = _find_mem_key(gnc_mem, "plan_ignition")
     result.aux["t_ignition"] = _find_mem_key(gnc_mem, "t_ignition")
+    entry_log = _collect_mem_lists(gnc_mem, "entry_log")
+    if entry_log:
+        result.aux["entry_scvx"] = entry_log
     zemzev_log = _collect_mem_lists(gnc_mem, "zemzev_log")
     if zemzev_log:
         result.aux["zemzev"] = zemzev_log

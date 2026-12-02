@@ -576,6 +576,130 @@ On balance the gate is kept: a guidance design must first land reliably in the n
 the lateral weakness it exposes is the same attitude-bandwidth limitation that appears throughout
 this study (Section~\ref{sec:final}).
 
+\subsection{Whole flight: liftoff to droneship landing}\label{sec:fullflight}
+The same laws were also flown in the end-to-end scenario \code{launch\_to\_landing}: prescribed
+ascent, MECO at \SI{135}{\second}, separation at \SI{140}{\second}, an RCS flip, a three-engine entry
+burn, a zero-angle-of-attack aerodynamic descent and the landing burn, all in one 6-DOF run with
+truth navigation (the scenario default). ZEM/ZEV takes over at about \SI{12}{\kilo\metre} and
+\SI{670}{\metre\per\second} and lands with a single engine. From this state a single-engine
+\emph{vacuum} plan is infeasible: with about \SI{46}{\tonne} of mass, one engine gives only
+$\approx\SI{9}{\metre\per\second\squared}$ of net deceleration, so stopping from
+\SI{670}{\metre\per\second} without drag would need about \SI{24}{\kilo\metre}. Every LCvx and SCvx
+solve was infeasible, the engine never ignited and the booster hit the sea at
+\SI{244}{\metre\per\second}. ZEM/ZEV succeeds because its feedback simply benefits from the drag.
+The convex laws therefore fly the 3-0-3-1 profile: a three-engine brake to \SI{3}{\kilo\metre} at
+$\le\SI{120}{\metre\per\second}$, then the single-engine landing with the gate
+(\path{configs/experiment/project3_l2l_lcvx.yaml}, \code{project3\_l2l\_scvx}). Latest-feasible
+ignition with 25\,\% thrust headroom is essential here: a brake plan at the three-engine throttle
+floor cannot throttle down when drag adds deceleration, overbrakes to about
+\SI{15}{\metre\per\second} at \SI{2.9}{\kilo\metre} and then free-falls.
+\begin{table}[!htbp]\centering\small
+\caption{Whole-flight comparison (truth navigation).}\label{tab:fullflight}
+\resizebox{\textwidth}{!}{\input{report_assets/guidance_full_flight_table.tex}}
+\end{table}
+\reportfigure{guidance_full_flight}{Whole flight with ZEM/ZEV (single-engine landing) and LCvx/SCvx
+(three-engine brake, then single-engine landing): altitude, speed, descent thrust and mass.}{fig:fullflight}
+All three land softly (Table~\ref{tab:fullflight}); LCvx and SCvx keep 1.2--\SI{1.6}{\tonne} more
+propellant than ZEM/ZEV, and the LCvx result is insensitive to the handoff altitude (2.5, 3.0 and
+\SI{3.5}{\kilo\metre} all soft). With ESKF navigation the whole flight is not yet solved: ZEM/ZEV
+lands hard (tilt \SI{13}{\degree}) and LCvx crashes, although the position and velocity estimate
+errors stay below \SI{0.4}{\metre} and \SI{0.11}{\metre\per\second} throughout; the cause has not
+been isolated.
+
+\subsection{Optimization-based guidance before the landing}\label{sec:entryopt}
+In the runs above, only the landing is guided by an optimization or feedback law: the ascent
+replays a fixed timetable and the entry burn is a heuristic (full retro thrust from
+\SI{60}{\kilo\metre} to \SI{800}{\metre\per\second}). Both were replaced by optimization-based
+guidance; the landing stays ZEM/ZEV from \SI{12}{\kilo\metre}.
+
+\paragraph{SCvx entry guidance.} After the flip, a free-final-time SCvx
+(\path{src/gnc/guidance/entry_scvx.py}) plans the whole entry segment (coast, one three-engine
+burn, engine-off aerodynamic descent) down to the \SI{12}{\kilo\metre} handover and chooses
+ignition, cutoff and thrust direction. The model is the 3-DOF point mass with inverse-square
+gravity, the nominal atmosphere and the Mach-dependent drag table; time is normalized with a free
+duration $s$. The problem maximizes the handover mass subject to: a thrust magnitude slack
+$\|T_k\|\le\Gamma_k\le T_{\max}$ (the throttle floor is relaxed and enforced at execution);
+thrust within \SI{5}{\degree} of retrograde; a heat-rate proxy $\sqrt{\rho}\,|v|^3$ and dynamic
+pressure below \num{1.85e8} (the heuristic's peak) and \SI{80}{\kilo\pascal}; speed at
+\SI{12}{\kilo\metre} below \SI{700}{\metre\per\second}; a \SI{6}{\tonne} landing reserve; and the
+drag-ballistic impact point of the handover state on an aim point. The aim is the impact point of
+the nominal flight's handover state (\SI{1646}{\metre} north, \SI{-46}{\metre} east), from which
+ZEM/ZEV is known to land: the landing burn shortens the range, so the aim lies past the ship. The
+non-convex terms are linearized about the previous iterate with virtual control, slack and a
+quadratic trust-region penalty, and steps are accepted by the standard ratio test of actual to
+predicted cost reduction. Thrust is confined to one contiguous window, so there is a single burn
+and no relight. The first plan is a multi-start over the ignition altitude (50/60/70~km), because
+the burn timing has several local optima. The plan is re-solved every \SI{2}{\second} from the
+estimate down to \SI{12.5}{\kilo\metre}.
+
+Three findings shaped the design. (i) Without heating or load limits, the fuel-optimal solution
+burns early in vacuum, purely for range control, and reaches the dense atmosphere at
+\SI{1400}{\metre\per\second} and \SI{300}{\kilo\pascal}. The entry burn exists to limit heating,
+so these limits must be constraints. (ii) Fuel-optimally, impact-point errors are best corrected
+by small pulses as early as possible, so every re-plan added a pulse and the burn was chopped into
+many vacuum ignitions. Hence the single-burn window. (iii) A \SI{15}{\degree} thrust cone leaves
+the body at an angle of attack at cutoff; the resulting lift, which the 3-DOF model does not
+contain, moved the impact point by about \SI{450}{\metre} in \SI{10}{\second}. A
+\SI{5}{\degree} cone removed this drift. The whole flight also exposed an endgame gap in ZEM/ZEV:
+with the re-optimized $t_{go}$, the clock never expires at the deck, so the engine held the
+booster \SI{0.1}{\metre} above the deck until it tipped over. A contact cutoff (engine off below
+\SI{0.15}{\metre} when sinking slower than \SI{2}{\metre\per\second}) was added and is used in
+all runs of this subsection.
+
+\paragraph{Optimized open-loop ascent.} \path{scripts/optimize_ascent.py} chooses the ascent
+timetable by direct shooting on the 6-DOF simulator with SLSQP and forward-difference gradients
+(evaluated in parallel). The decision variables are the pitch-kick gimbal angle and start, the
+max-Q throttle level, start and end, and the MECO time. The objective is the MECO mass, subject to
+the nominal staging state for the upper stage (speed $\ge$ \SI{1940}{\metre\per\second},
+flight-path angle \SI{37.3+-0.25}{\degree}, altitude $\ge$ \SI{63.1}{\kilo\metre}) and the
+nominal max-Q of \SI{31.9}{\kilo\pascal}. After 15 iterations (29 batches, \SI{4}{\minute}), the
+program kicks earlier and less (\SI{8.6}{\second}, \SI{3.2}{\milli\radian} instead of
+\SI{10}{\second}, \SI{3.5}{\milli\radian}), uses a shallower throttle bucket (88\,\% from 45 to
+\SI{78}{\second} instead of 80\,\% from 50 to \SI{74}{\second}) and cuts off \SI{1.2}{\second}
+earlier. It saves \SI{640}{\kilo\gram} of ascent propellant. The constraint residuals are small:
+flight-path angle \SI{0.02}{\degree} over the band, altitude \SI{7}{\metre} low, max-Q 0.1\,\%
+high. The result is written to \path{configs/experiment/project3_l2l_opt.yaml}.
+
+\begin{table}[!htbp]\centering\small
+\caption{Whole flight with optimization-based guidance before the landing (truth navigation,
+ZEM/ZEV landing from \SI{12}{\kilo\metre} with contact cutoff in all three).}\label{tab:entryopt}
+\resizebox{\textwidth}{!}{\input{report_assets/guidance_entry_opt_table.tex}}
+\end{table}
+\reportfigure{guidance_entry_opt}{Heuristic entry vs SCvx entry vs optimized ascent with SCvx
+entry: entry corridor with the first SCvx plan, heat-rate proxy against its limit,
+entry-engine throttle and mass during the descent.}{fig:entryopt}
+
+\paragraph{Results.} With the SCvx entry the flight lands softly (Table~\ref{tab:entryopt}).
+The burn is shaped rather than full-throttle: it rides the heating limit and tapers, it reaches the
+handover more slowly (\SI{628}{\metre\per\second} instead of \SI{682}{\metre\per\second}) at a
+lower dynamic pressure, and it avoids the heuristic's second heating peak just above
+\SI{12}{\kilo\metre} (Fig.~\ref{fig:entryopt}). It is \emph{not} cheaper: it uses
+\SI{550}{\kilo\gram} more entry propellant, the price of the heating and handover-speed
+constraints plus the closed-loop impact-point corrections. The optimized ascent recovers about
+that much (\SI{640}{\kilo\gram} more at MECO). Its flight touches down \SI{7.1}{\metre} from
+the target at \SI{1.6}{\metre\per\second} vertical but \SI{1.10}{\metre\per\second} lateral, just
+outside the \SI{1}{\metre\per\second} soft limit. This again shows how sensitive the ZEM/ZEV
+landing from \SI{12}{\kilo\metre} is to the handover state. Solve times: median
+\SIrange{1.1}{1.6}{\second} per re-plan, \SI{9.6}{\second} for the three-start first plan.
+That is slower than the \SI{2}{\second} re-plan period, which is acceptable in simulation but
+would need warm-started, bounded iterations in flight.
+
+\begin{table}[!htbp]\centering\small
+\caption{Truth-side dispersions of the whole flight, heuristic vs SCvx entry (both with the
+nominal ascent). Density and thrust errors act from liftoff, so they also change the separation
+state.}\label{tab:entryrobust}
+\input{report_assets/guidance_entry_robust_table.tex}
+\end{table}
+The value of the optimization-based entry is robustness (Table~\ref{tab:entryrobust}). With a
+10\,\% thinner atmosphere, the open-loop heuristic overshoots, misses by about \SI{1}{\kilo\metre}
+and crashes. The SCvx entry re-plans on the estimate and touches down \SI{7.9}{\metre} from the
+target (hard by speed). With a 10\,\% denser atmosphere, both land hard, but the SCvx entry
+lands closer (\SI{7.4}{\metre} vs \SI{12.3}{\metre}) with \SI{2.7}{\tonne} more propellant left.
+A 2\,\% thrust shortfall during the \emph{open-loop ascent} shortens the trajectory by 30 to
+\SI{38}{\kilo\metre}. Retro thrust cannot add range, so both entries crash. This is the clearest
+argument for a closed-loop ascent: open-loop ascent errors are larger than the divert authority
+of any entry burn.
+
 %======================================================================
 \section{Computation time}\label{sec:compute}
 \reportfigure{guidance_compute}{Wall time on the Python host (one core per run): ZEM/ZEV per

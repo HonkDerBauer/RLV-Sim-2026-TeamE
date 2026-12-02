@@ -1,0 +1,17 @@
+# @package _global_
+# Whole flight (liftoff -> droneship) with OPTIMIZATION-BASED entry guidance: a free-final-time
+# SCvx with drag plans one contiguous entry burn (ignition, cutoff, thrust direction) and the
+# engine-off descent to the 12 km handover, re-solved every 2 s from the estimate, subject to
+# heating, dynamic-pressure and handover-speed limits and a drag-ballistic impact-point aim.
+# Landing: ZEM/ZEV from 12 km (scenario default) with a contact cutoff.
+#   python scripts/run_single.py +experiment=project3_l2l_entry_scvx
+defaults:
+  - override /scenario: launch_to_landing
+
+gnc:
+  scheduler:
+    entry_law: scvx
+    # the flip coast ends descending through this altitude; the SCvx then picks the ignition
+    reentry_start_altitude: 100000.0
+  guidance:
+    zemzev_contact_cutoff_alt_m: 0.15

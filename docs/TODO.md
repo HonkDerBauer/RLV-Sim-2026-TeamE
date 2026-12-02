@@ -108,7 +108,16 @@ Run every case for ZEM/ZEV, LCvx (fixed tf), LCvx (free tf) and SCvx:
 - [x] Assumptions, limitations and data sources.
 - [x] Final question: the most likely failure causes on a real RLV (e.g. ideal-thrust-tracking assumption vs. throttle lag, navigation bias near touchdown, reachability under single-engine T/W, solver infeasibility) and how to redesign the algorithm.
 - [x] Reproduction guide: commands for every figure and table.
-- [ ] 12–15 min presentation.
+- [x] 12–15 min presentation. → [project3_presentation.md](project3_presentation.md) (pack) and `report_assets/project3_presentation.pptx` (built by `report_assets/build_project3_deck.py`).
+
+### 8. Whole flight and optimization before the landing (stretch)
+- [x] Whole flight with ZEM/ZEV, LCvx and SCvx landings (`project3_l2l_*`, report "Whole flight").
+- [x] SCvx entry guidance (single burn, heating/q/handover limits, impact-point aim, 2 s re-plan): `+experiment=project3_l2l_entry_scvx`, tests `tests/gnc/test_entry_scvx.py`.
+- [x] Optimized open-loop ascent (`scripts/optimize_ascent.py` → `+experiment=project3_l2l_opt`): 640 kg less ascent propellant.
+- [x] Figures/tables incl. dispersions: `report_assets/generate_entry_opt.py`.
+- [ ] Open: whole flight with ESKF navigation does not land softly yet (cause not isolated).
+- [ ] Open: closed-loop ascent guidance (thrust −2 % in the open-loop ascent → 30–38 km range error that no entry burn can recover).
+- [ ] Open: the ZEM/ZEV landing from 12 km is sensitive to the handover state (optimized-ascent flight: lateral touchdown speed 1.10 m/s, just hard).
 - [x] Prepare the guidance interface for Project 4 (control and integrated GNC). → report §13: contract, and what Project 4 must provide (attitude bandwidth, thrust tracking).
 
 ---
